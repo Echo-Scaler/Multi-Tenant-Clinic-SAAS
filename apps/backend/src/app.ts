@@ -9,6 +9,7 @@ import { appointmentsRouter } from './modules/appointments/appointments.routes.j
 import { authRouter } from './modules/auth/auth.routes.js';
 import { billingRouter } from './modules/billing/billing.routes.js';
 import { invoicesRouter } from './modules/invoices/invoices.routes.js';
+import { patientsRouter } from './modules/patients/patients.routes.js';
 import { tenantsRouter } from './modules/tenants/tenants.routes.js';
 import { errorHandler } from './utils/errors.js';
 import { logger } from './utils/logger.js';
@@ -69,6 +70,7 @@ export function createApp() {
   app.use('/api/v1', noStoreHipaaCache, apiRateLimit);
   app.use('/api/v1/auth', authRouter);
   app.use('/api/v1/tenants', tenantsRouter);
+  app.use('/api/v1/patients', patientsRouter);
   app.use('/api/v1/appointments', appointmentsRouter);
   app.use('/api/v1/invoices', invoicesRouter);
   app.use('/api/v1/billing', billingRouter);

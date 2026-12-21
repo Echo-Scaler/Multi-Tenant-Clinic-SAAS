@@ -138,7 +138,7 @@ router.post('/login', authRateLimit, async (req, res, next) => {
 
 router.post('/demo-login', authRateLimit, async (req, res, next) => {
   try {
-    if (process.env.DEMO_MODE_ENABLED === 'false') {
+    if (process.env.DEMO_MODE_ENABLED !== 'true') {
       throw new AppError(403, 'DEMO_MODE_DISABLED', 'Recruiter demo mode is disabled');
     }
 
