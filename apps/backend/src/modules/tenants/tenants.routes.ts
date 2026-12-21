@@ -1,0 +1,122 @@
+import { Role } from '@prisma/client';
+import { Router } from 'express';
+import { z } from 'zod';
+import { prisma } from '../../config/prisma.js';
+import { requireAuth } from '../../middlewares/auth.js';
+import { requireRole } from '../../middlewares/rbac.js';
+import { requireTenantContext } from '../../middlewares/tenantIsolation.js';
+import { AppError } from '../../utils/errors.js';
+
+const router = Router();
+
+router.use(requireAuth);
+
+router.get('/', async (req, res, next) => {
+  try {
+    const memberships = await prisma.tenantMember.findMany({
+      where: { userId: req.authUser!.userId },
+      include: { tenant: true },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    res.status(200).json({
+      data: memberships.map((m) => ({
+        tenantId: m.tenantId,
+        tenantSlug: m.tenant.slug,
+        tenantName: m.tenant.name,
+        plan: m.tenant.plan,
+        appointmentQuota: m.tenant.appointmentQuota,
+        role: m.role,
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/current', requireTenantContext, async (req, res, next) => {
+  try {
+    const ctx = req.tenantContext!;
+    const [appointmentCount, patientCount, invoiceCount] = await Promise.all([
+      prisma.appointment.count({ where: { tenantId: ctx.tenantId } }),
+      prisma.patient.count({ where: { tenantId: ctx.tenantId } }),
+      prisma.invoice.count({ where: { tenantId: ctx.tenantId } }),
+    ]);
+
+    res.status(200).json({
+      data: {
+        ...ctx,
+        usage: {
+          appointmentCount,
+          patientCount,
+          invoiceCount,
+        },
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/members', requireTenantContext, async (req, res, next) => {
+  try {
+    const members = await prisma.tenantMember.findMany({
+      where: { tenantId: req.tenantContext!.tenantId },
+      include: {
+        user: {
+          select: { id: true, email: true, fullName: true },
+        },
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    res.status(200).json({
+      data: members.map((m) => ({
+        id: m.id,
+        userId: m.userId,
+        email: m.user.email,
+        fullName: m.user.fullName,
+        role: m.role,
+        createdAt: m.createdAt,
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const updateRoleSchema = z.object({
+  role: z.nativeEnum(Role),
+});
+
+router.patch(
+  '/members/:memberId/role',
+  requireTenantContext,
+  requireRole(Role.OWNER),
+  async (req, res, next) => {
+    try {
+      const { role } = updateRoleSchema.parse(req.body);
+      const memberId = String(req.params.memberId);
+      const tenantId = req.tenantContext!.tenantId;
+
+      const existing = await prisma.tenantMember.findFirst({
+        where: { id: memberId, tenantId },
+      });
+
+      if (!existing) {
+        throw new AppError(404, 'MEMBER_NOT_FOUND', 'Clinic member not found');
+      }
+
+      const updated = await prisma.tenantMember.update({
+        where: { id: existing.id },
+        data: { role },
+      });
+
+      res.status(200).json({ data: updated });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+export { router as tenantsRouter };
