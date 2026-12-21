@@ -13,7 +13,9 @@ test.describe('ClinicSaaS End-to-End QA', () => {
     await expect(page.getByText('Read-Only Viewer Mode:')).toBeVisible();
     await expect(page.getByTestId('book-appointment-btn')).toHaveCount(0);
 
-    await page.getByRole('link', { name: 'Plan & Billing' }).click();
+    // Non-owners do not see Plan & Billing in sidebar and are blocked on direct navigation
+    await expect(page.getByRole('link', { name: 'Plan & Billing' })).toHaveCount(0);
+    await page.goto('/dashboard/billing');
     await expect(page.getByTestId('billing-rbac-lock')).toBeVisible();
   });
 
