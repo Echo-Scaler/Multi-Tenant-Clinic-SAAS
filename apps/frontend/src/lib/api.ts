@@ -1,5 +1,4 @@
-export const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, '') || 'http://localhost:4000';
+export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, '') ?? '';
 
 export class ApiClientError extends Error {
   public readonly status: number;
@@ -12,11 +11,29 @@ export class ApiClientError extends Error {
   }
 }
 
+let inFlightRefresh: Promise<boolean> | null = null;
+
+async function attemptTokenRefresh(): Promise<boolean> {
+  if (!inFlightRefresh) {
+    inFlightRefresh = fetch(`${API_BASE_URL}/api/v1/auth/refresh`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'X-Requested-With': 'XMLHttpRequest' },
+    })
+      .then((res) => res.ok)
+      .catch(() => false)
+      .finally(() => {
+        inFlightRefresh = null;
+      });
+  }
+  return inFlightRefresh;
+}
+
 export async function apiFetch<T>(
   path: string,
-  options: RequestInit & { tenantId?: string | null } = {},
+  options: RequestInit & { tenantId?: string | null; _retried?: boolean } = {},
 ): Promise<T> {
-  const { tenantId, headers, ...rest } = options;
+  const { tenantId, headers, _retried, ...rest } = options;
   const reqHeaders = new Headers(headers);
 
   if (!reqHeaders.has('Content-Type') && rest.body) {
@@ -33,6 +50,13 @@ export async function apiFetch<T>(
     credentials: 'include',
     cache: 'no-store',
   });
+
+  if (res.status === 401 && !_retried && !path.startsWith('/api/v1/auth/')) {
+    const refreshed = await attemptTokenRefresh();
+    if (refreshed) {
+      return apiFetch<T>(path, { ...options, _retried: true });
+    }
+  }
 
   if (!res.ok) {
     let code = 'API_ERROR';

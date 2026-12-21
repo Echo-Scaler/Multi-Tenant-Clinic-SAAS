@@ -174,5 +174,115 @@ describe('RBAC, Quota Enforcement & Idempotent Stripe Webhooks QA', () => {
         scheduledAt: new Date(Date.now() + 14400_000).toISOString(),
       });
     expect(appt26Allowed.status).toBe(201);
+
+    // Stripe subscription.deleted webhook downgrades clinic back to FREE
+    const downgradePayload = JSON.stringify({
+      id: 'evt_test_qa_downgrade_001',
+      object: 'event',
+      type: 'customer.subscription.deleted',
+      data: {
+        object: {
+          id: 'sub_test_qa_001',
+          customer: 'cus_test_qa_001',
+          metadata: { tenantId: sunriseId },
+        },
+      },
+    });
+    const downgradeSig = stripe.webhooks.generateTestHeaderString({
+      payload: downgradePayload,
+      secret: getStripeWebhookSecret(),
+    });
+    const downgradeRes = await request(app)
+      .post('/api/v1/billing/webhook')
+      .set('Content-Type', 'application/json')
+      .set('stripe-signature', downgradeSig)
+      .send(downgradePayload);
+    expect(downgradeRes.status).toBe(200);
+    const downgradedTenant = await prisma.tenant.findUniqueOrThrow({ where: { id: sunriseId } });
+    expect(downgradedTenant.plan).toBe(PlanTier.FREE);
+  });
+
+  it('prevents concurrent booking race condition at 24/25 via FOR UPDATE row lock', async () => {
+    // Ensure Sunrise is FREE with 24 appointments
+    const allAppts = await prisma.appointment.findMany({
+      where: { tenantId: sunriseId },
+      orderBy: { createdAt: 'asc' },
+    });
+    if (allAppts.length > 24) {
+      await prisma.appointment.deleteMany({
+        where: { id: { in: allAppts.slice(24).map((a) => a.id) } },
+      });
+    }
+    await prisma.tenant.update({
+      where: { id: sunriseId },
+      data: { plan: PlanTier.FREE, appointmentQuota: 25 },
+    });
+
+    const ownerAgent = request.agent(app);
+    await ownerAgent.post('/api/v1/auth/demo-login').send({ persona: 'sunrise_owner' });
+
+    const payload = {
+      patientId: sunrisePatientId,
+      providerName: 'Dr. Aye Chan',
+      reason: 'Concurrent Race Test',
+      scheduledAt: new Date(Date.now() + 18000_000).toISOString(),
+    };
+
+    const [resA, resB] = await Promise.all([
+      ownerAgent.post('/api/v1/appointments').set('X-Tenant-Id', sunriseId).send(payload),
+      ownerAgent.post('/api/v1/appointments').set('X-Tenant-Id', sunriseId).send(payload),
+    ]);
+
+    const statuses = [resA.status, resB.status].sort((a, b) => a - b);
+    expect(statuses).toEqual([201, 402]);
+  });
+
+  it('blocks cross-tenant appointmentId injection and invalid invoice state transitions', async () => {
+    const ownerAgent = request.agent(app);
+    await ownerAgent.post('/api/v1/auth/demo-login').send({ persona: 'sunrise_owner' });
+
+    const metro = await prisma.tenant.findUniqueOrThrow({ where: { slug: 'metro-heart' } });
+    const metroAppt = await prisma.appointment.findFirstOrThrow({ where: { tenantId: metro.id } });
+
+    const crossTenantInv = await ownerAgent
+      .post('/api/v1/invoices')
+      .set('X-Tenant-Id', sunriseId)
+      .send({
+        patientId: sunrisePatientId,
+        appointmentId: metroAppt.id,
+        amountCents: 5000,
+        taxCents: 250,
+      });
+    expect(crossTenantInv.status).toBe(404);
+    expect(crossTenantInv.body.error.code).toBe('APPOINTMENT_NOT_FOUND');
+
+    const paidInv = await prisma.invoice.findFirstOrThrow({
+      where: { tenantId: sunriseId, status: 'PAID' },
+    });
+    const badTransition = await ownerAgent
+      .patch(`/api/v1/invoices/${paidInv.id}/status`)
+      .set('X-Tenant-Id', sunriseId)
+      .send({ status: 'DRAFT' });
+    expect(badTransition.status).toBe(409);
+    expect(badTransition.body.error.code).toBe('INVALID_STATUS_TRANSITION');
+  });
+
+  it('supports tenant-scoped Patient CRUD with search pagination and RBAC', async () => {
+    const ownerAgent = request.agent(app);
+    await ownerAgent.post('/api/v1/auth/demo-login').send({ persona: 'sunrise_owner' });
+
+    const created = await ownerAgent.post('/api/v1/patients').set('X-Tenant-Id', sunriseId).send({
+      fullName: 'QA Test Patient',
+      phone: '+95-9-999-0000',
+      email: 'qapatient@example.com',
+    });
+    expect(created.status).toBe(201);
+
+    const listed = await ownerAgent.get('/api/v1/patients?q=QA+Test').set('X-Tenant-Id', sunriseId);
+    expect(listed.status).toBe(200);
+    expect(listed.body.data.length).toBe(1);
+    expect(listed.body.pagination.total).toBe(1);
+
+    await prisma.patient.delete({ where: { id: created.body.data.id } });
   });
 });

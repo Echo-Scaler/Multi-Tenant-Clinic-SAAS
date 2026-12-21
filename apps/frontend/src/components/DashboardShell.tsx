@@ -7,6 +7,7 @@ import {
   FileText,
   LayoutDashboard,
   LogOut,
+  Users,
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
@@ -15,6 +16,7 @@ import { useClinic } from '@/lib/clinic-context';
 
 const NAV_ITEMS = [
   { href: '/dashboard', label: 'Overview', icon: LayoutDashboard },
+  { href: '/dashboard/patients', label: 'Patients', icon: Users },
   { href: '/dashboard/appointments', label: 'Appointments', icon: CalendarDays },
   { href: '/dashboard/invoices', label: 'Invoices', icon: FileText },
   { href: '/dashboard/billing', label: 'Plan & Billing', icon: CreditCard },

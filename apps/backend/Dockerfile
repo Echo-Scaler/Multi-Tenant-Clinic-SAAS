@@ -38,6 +38,8 @@ COPY --from=prod-deps --chown=apiuser:nodejs /app/node_modules ./node_modules
 COPY --from=builder --chown=apiuser:nodejs /app/apps/backend/dist ./dist
 COPY --from=builder --chown=apiuser:nodejs /app/apps/backend/prisma ./prisma
 COPY --from=builder --chown=apiuser:nodejs /app/apps/backend/package.json ./package.json
+COPY --chown=apiuser:nodejs apps/backend/docker-entrypoint.sh ./docker-entrypoint.sh
+RUN chmod +x ./docker-entrypoint.sh
 
 USER apiuser
 EXPOSE 4000
@@ -45,4 +47,5 @@ EXPOSE 4000
 HEALTHCHECK --interval=20s --timeout=5s --start-period=10s --retries=3 \
   CMD wget --no-verbose --tries=1 --spider http://127.0.0.1:4000/health || exit 1
 
+ENTRYPOINT ["./docker-entrypoint.sh"]
 CMD ["node", "dist/server.js"]
