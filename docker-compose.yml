@@ -1,0 +1,103 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER:-clinic_admin}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-change_me_strong_db_password}
+      POSTGRES_DB: ${DB_NAME:-clinic_saas_db}
+    command: >
+      postgres -c shared_buffers=256MB
+               -c effective_cache_size=512MB
+               -c work_mem=8MB
+               -c max_connections=150
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    networks:
+      - backend_private_net
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${DB_USER:-clinic_admin} -d ${DB_NAME:-clinic_saas_db}']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: >
+      redis-server --requirepass ${REDIS_PASSWORD:-change_me_strong_redis_password}
+                   --maxmemory 128mb
+                   --maxmemory-policy allkeys-lru
+                   --appendonly yes
+    volumes:
+      - redis_data:/data
+    networks:
+      - backend_private_net
+    healthcheck:
+      test: ['CMD', 'redis-cli', '-a', '${REDIS_PASSWORD:-change_me_strong_redis_password}', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: .
+      dockerfile: apps/backend/Dockerfile
+    image: b2b-multi-tenant-backend:latest
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file: .env
+    ports:
+      - '4000:4000'
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 512m
+    pids_limit: 128
+    networks:
+      - backend_private_net
+      - app_public_net
+
+  frontend:
+    build:
+      context: .
+      dockerfile: apps/frontend/Dockerfile
+    image: b2b-multi-tenant-frontend:latest
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4000}
+      INTERNAL_API_URL: ${INTERNAL_API_URL:-http://backend:4000}
+    ports:
+      - '3000:3000'
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 512m
+    pids_limit: 128
+    networks:
+      - app_public_net
+
+networks:
+  backend_private_net:
+    internal: true
+  app_public_net:
+
+volumes:
+  pg_data:
+  redis_data:

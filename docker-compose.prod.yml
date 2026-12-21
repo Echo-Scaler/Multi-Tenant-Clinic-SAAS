@@ -1,0 +1,97 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: always
+    environment:
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: ${DB_NAME}
+    command: >
+      postgres -c shared_buffers=256MB
+               -c effective_cache_size=512MB
+               -c work_mem=8MB
+               -c max_connections=150
+    volumes:
+      - pg_prod_data:/var/lib/postgresql/data
+    networks:
+      - backend_private_net
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${DB_USER} -d ${DB_NAME}']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    restart: always
+    command: >
+      redis-server --requirepass ${REDIS_PASSWORD}
+                   --maxmemory 128mb
+                   --maxmemory-policy allkeys-lru
+                   --appendonly yes
+    volumes:
+      - redis_prod_data:/data
+    networks:
+      - backend_private_net
+    healthcheck:
+      test: ['CMD', 'redis-cli', '-a', '${REDIS_PASSWORD}', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: .
+      dockerfile: apps/backend/Dockerfile
+    image: b2b-multi-tenant-backend:prod
+    restart: always
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file: .env
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 512m
+    pids_limit: 128
+    networks:
+      - backend_private_net
+      - app_public_net
+
+  frontend:
+    build:
+      context: .
+      dockerfile: apps/frontend/Dockerfile
+    image: b2b-multi-tenant-frontend:prod
+    restart: always
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - '3000:3000'
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 512m
+    pids_limit: 128
+    networks:
+      - app_public_net
+
+networks:
+  backend_private_net:
+    internal: true
+  app_public_net:
+
+volumes:
+  pg_prod_data:
+  redis_prod_data:
