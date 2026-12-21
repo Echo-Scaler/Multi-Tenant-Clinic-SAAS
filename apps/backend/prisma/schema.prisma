@@ -1,0 +1,160 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum PlanTier {
+  FREE
+  PRO
+}
+
+enum Role {
+  OWNER
+  STAFF
+  VIEWER
+}
+
+enum AppointmentStatus {
+  SCHEDULED
+  CHECKED_IN
+  COMPLETED
+  CANCELLED
+}
+
+enum InvoiceStatus {
+  DRAFT
+  ISSUED
+  PAID
+  VOID
+}
+
+model User {
+  id           String         @id @default(cuid())
+  email        String         @unique
+  passwordHash String
+  fullName     String
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+  memberships  TenantMember[]
+  auditLogs    AuditLog[]
+}
+
+model Tenant {
+  id                   String         @id @default(cuid())
+  name                 String
+  slug                 String         @unique
+  plan                 PlanTier       @default(FREE)
+  appointmentQuota     Int            @default(25)
+  stripeCustomerId     String?        @unique
+  stripeSubscriptionId String?        @unique
+  createdAt            DateTime       @default(now())
+  updatedAt            DateTime       @updatedAt
+  members              TenantMember[]
+  patients             Patient[]
+  appointments         Appointment[]
+  invoices             Invoice[]
+  auditLogs            AuditLog[]
+}
+
+model TenantMember {
+  id        String   @id @default(cuid())
+  tenantId  String
+  userId    String
+  role      Role     @default(STAFF)
+  createdAt DateTime @default(now())
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, userId])
+  @@index([userId])
+}
+
+model Patient {
+  id           String        @id @default(cuid())
+  tenantId     String
+  fullName     String
+  phone        String
+  email        String?
+  dateOfBirth  DateTime?
+  notes        String?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  appointments Appointment[]
+  invoices     Invoice[]
+
+  @@index([tenantId, createdAt])
+  @@index([tenantId, fullName])
+}
+
+model Appointment {
+  id           String            @id @default(cuid())
+  tenantId     String
+  patientId    String
+  providerName String
+  reason       String
+  scheduledAt  DateTime
+  status       AppointmentStatus @default(SCHEDULED)
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+  tenant       Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  patient      Patient           @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  invoices     Invoice[]
+
+  @@index([tenantId, scheduledAt])
+  @@index([tenantId, status])
+  @@index([tenantId, patientId])
+}
+
+model Invoice {
+  id            String        @id @default(cuid())
+  tenantId      String
+  patientId     String
+  appointmentId String?
+  invoiceNumber String
+  amountCents   Int
+  taxCents      Int           @default(0)
+  totalCents    Int
+  currency      String        @default("USD")
+  status        InvoiceStatus @default(DRAFT)
+  issuedAt      DateTime?
+  paidAt        DateTime?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+  tenant        Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  patient       Patient       @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  appointment   Appointment?  @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, invoiceNumber])
+  @@index([tenantId, status, createdAt])
+  @@index([tenantId, patientId])
+}
+
+model AuditLog {
+  id           String   @id @default(cuid())
+  tenantId     String
+  userId       String?
+  action       String
+  resourceType String
+  resourceId   String
+  metadata     Json?
+  ipAddress    String?
+  createdAt    DateTime @default(now())
+  tenant       Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user         User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, createdAt])
+}
+
+model StripeWebhookEvent {
+  id            String   @id @default(cuid())
+  stripeEventId String   @unique
+  eventType     String
+  tenantId      String?
+  processedAt   DateTime @default(now())
+}
