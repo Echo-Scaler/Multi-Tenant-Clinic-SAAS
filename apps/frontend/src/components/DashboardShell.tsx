@@ -12,14 +12,39 @@ import {
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import type { ReactNode } from 'react';
-import { useClinic } from '@/lib/clinic-context';
+import { type Role, useClinic } from '@/lib/clinic-context';
 
-const NAV_ITEMS = [
-  { href: '/dashboard', label: 'Overview', icon: LayoutDashboard },
-  { href: '/dashboard/patients', label: 'Patients', icon: Users },
-  { href: '/dashboard/appointments', label: 'Appointments', icon: CalendarDays },
-  { href: '/dashboard/invoices', label: 'Invoices', icon: FileText },
-  { href: '/dashboard/billing', label: 'Plan & Billing', icon: CreditCard },
+const NAV_ITEMS: Array<{
+  href: string;
+  label: string;
+  icon: typeof LayoutDashboard;
+  roles: Role[];
+}> = [
+  {
+    href: '/dashboard',
+    label: 'Overview',
+    icon: LayoutDashboard,
+    roles: ['OWNER', 'STAFF', 'VIEWER'],
+  },
+  {
+    href: '/dashboard/patients',
+    label: 'Patients',
+    icon: Users,
+    roles: ['OWNER', 'STAFF', 'VIEWER'],
+  },
+  {
+    href: '/dashboard/appointments',
+    label: 'Appointments',
+    icon: CalendarDays,
+    roles: ['OWNER', 'STAFF', 'VIEWER'],
+  },
+  {
+    href: '/dashboard/invoices',
+    label: 'Invoices',
+    icon: FileText,
+    roles: ['OWNER', 'STAFF', 'VIEWER'],
+  },
+  { href: '/dashboard/billing', label: 'Plan & Billing', icon: CreditCard, roles: ['OWNER'] },
 ];
 
 export function DashboardShell({ children }: { children: ReactNode }) {
@@ -86,7 +111,9 @@ export function DashboardShell({ children }: { children: ReactNode }) {
               gap: '0.375rem',
             }}
           >
-            {NAV_ITEMS.map((item) => {
+            {NAV_ITEMS.filter(
+              (item) => !activeTenant || item.roles.includes(activeTenant.role),
+            ).map((item) => {
               const Icon = item.icon;
               const isActive = pathname === item.href;
               return (
