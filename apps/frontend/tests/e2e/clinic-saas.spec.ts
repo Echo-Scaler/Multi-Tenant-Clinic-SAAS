@@ -1,0 +1,69 @@
+import { expect, test } from '@playwright/test';
+
+test.describe('ClinicSaaS End-to-End QA', () => {
+  test('Viewer demo persona enforces read-only RBAC across Appointments and Billing', async ({
+    page,
+  }) => {
+    await page.goto('/login');
+    await page.getByTestId('demo-sunrise_viewer').click();
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await expect(page.getByRole('heading', { name: 'Sunrise Dental Clinic' })).toBeVisible();
+
+    await page.getByRole('link', { name: 'Appointments', exact: true }).click();
+    await expect(page.getByText('Read-Only Viewer Mode:')).toBeVisible();
+    await expect(page.getByTestId('book-appointment-btn')).toHaveCount(0);
+
+    await page.getByRole('link', { name: 'Plan & Billing' }).click();
+    await expect(page.getByTestId('billing-rbac-lock')).toBeVisible();
+  });
+
+  test('Clinic Switcher isolates tenant views between Sunrise Dental and Metro Heart', async ({
+    page,
+  }) => {
+    await page.goto('/login');
+    await page.getByTestId('demo-sunrise_owner').click();
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await expect(page.getByRole('heading', { name: 'Sunrise Dental Clinic' })).toBeVisible();
+
+    const switcher = page.getByTestId('tenant-switcher');
+    const metroOption = await switcher
+      .locator('option', { hasText: 'Metro Heart' })
+      .getAttribute('value');
+    expect(metroOption).toBeTruthy();
+
+    await switcher.selectOption(metroOption!);
+    await expect(page.getByRole('heading', { name: 'Metro Heart Specialist' })).toBeVisible();
+  });
+
+  test('Free quota wall blocks 26th booking and Stripe Sandbox upgrade unlocks PRO', async ({
+    page,
+  }) => {
+    await page.goto('/login');
+    await page.getByTestId('demo-sunrise_owner').click();
+    await expect(page).toHaveURL(/\/dashboard$/);
+
+    await page.getByRole('link', { name: 'Appointments', exact: true }).click();
+
+    // Book 25th appointment
+    await page.getByLabel('Visit Reason').fill('E2E 25th Booking');
+    await page.getByTestId('book-appointment-btn').click();
+    await expect(page.getByText('E2E 25th Booking')).toBeVisible();
+
+    // Attempt 26th appointment -> 402 Quota Reached Banner
+    await page.getByLabel('Visit Reason').fill('E2E 26th Blocked');
+    await page.getByTestId('book-appointment-btn').click();
+    await expect(page.getByTestId('quota-exceeded-banner')).toBeVisible();
+
+    // Upgrade via Stripe Sandbox
+    await page.getByRole('link', { name: 'Upgrade to PRO' }).click();
+    await expect(page).toHaveURL(/\/dashboard\/billing$/);
+    await page.getByTestId('upgrade-pro-btn').click();
+    await expect(page.getByTestId('upgrade-success-banner')).toBeVisible();
+
+    // Verify 26th appointment now succeeds on PRO
+    await page.getByRole('link', { name: 'Appointments', exact: true }).click();
+    await page.getByLabel('Visit Reason').fill('E2E 26th PRO Unlocked');
+    await page.getByTestId('book-appointment-btn').click();
+    await expect(page.getByText('E2E 26th PRO Unlocked')).toBeVisible();
+  });
+});
