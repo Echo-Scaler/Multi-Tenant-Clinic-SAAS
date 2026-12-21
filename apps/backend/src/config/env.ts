@@ -16,8 +16,8 @@ const envSchema = z.object({
     .string()
     .optional()
     .transform((v) => v !== 'false'),
-  STRIPE_SECRET_KEY: z.string().default('sk_test_placeholder_or_real_sandbox_key'),
-  STRIPE_WEBHOOK_SECRET: z.string().default('whsec_test_sandbox_webhook_secret_min_24_chars'),
+  STRIPE_SECRET_KEY: z.string().default(''),
+  STRIPE_WEBHOOK_SECRET: z.string().default('sandbox_webhook_secret_min_24_chars'),
   STRIPE_PRO_PRICE_ID: z.string().default('price_test_clinic_pro_monthly'),
 });
 

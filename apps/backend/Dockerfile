@@ -29,7 +29,9 @@ FROM node:22-alpine AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 
-RUN addgroup --system --gid 1001 nodejs && \
+RUN apk update && apk upgrade --no-cache && \
+    rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx /var/cache/apk/* && \
+    addgroup --system --gid 1001 nodejs && \
     adduser --system --uid 1001 apiuser
 
 COPY --from=prod-deps --chown=apiuser:nodejs /app/node_modules ./node_modules
