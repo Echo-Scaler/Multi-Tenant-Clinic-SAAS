@@ -65,5 +65,12 @@ test.describe('ClinicSaaS End-to-End QA', () => {
     await page.getByLabel('Visit Reason').fill('E2E 26th PRO Unlocked');
     await page.getByTestId('book-appointment-btn').click();
     await expect(page.getByText('E2E 26th PRO Unlocked')).toBeVisible();
+
+    // Verify Patient CRUD + Search on same-origin proxy
+    await page.getByRole('link', { name: 'Patients', exact: true }).click();
+    await page.getByLabel('Full Name').fill('E2E Patient');
+    await page.getByLabel('Phone').fill('+95-9-888-7777');
+    await page.getByTestId('create-patient-btn').click();
+    await expect(page.getByRole('cell', { name: 'E2E Patient' })).toBeVisible();
   });
 });

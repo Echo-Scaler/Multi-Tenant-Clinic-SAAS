@@ -73,6 +73,9 @@ services:
     depends_on:
       backend:
         condition: service_healthy
+    environment:
+      NODE_ENV: production
+      INTERNAL_API_URL: ${INTERNAL_API_URL:-http://backend:4000}
     ports:
       - '3000:3000'
     read_only: true

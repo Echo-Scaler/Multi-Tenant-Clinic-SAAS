@@ -12,6 +12,12 @@ const router = Router();
 
 router.use(requireAuth, requireTenantContext);
 
+const listQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+  q: z.string().trim().max(100).optional(),
+});
+
 const createAppointmentSchema = z.object({
   patientId: z.string().min(1),
   providerName: z.string().trim().min(2).max(120),
@@ -26,26 +32,52 @@ const updateStatusSchema = z.object({
 router.get('/', async (req, res, next) => {
   try {
     const ctx = req.tenantContext!;
-    const [appointments, patients] = await Promise.all([
+    const { page, limit, q } = listQuerySchema.parse(req.query);
+    const skip = (page - 1) * limit;
+
+    const whereClause = {
+      tenantId: ctx.tenantId,
+      ...(q
+        ? {
+            OR: [
+              { reason: { contains: q, mode: 'insensitive' as const } },
+              { providerName: { contains: q, mode: 'insensitive' as const } },
+              { patient: { fullName: { contains: q, mode: 'insensitive' as const } } },
+            ],
+          }
+        : {}),
+    };
+
+    const [appointments, totalFiltered, totalUsed, patients] = await Promise.all([
       prisma.appointment.findMany({
-        where: { tenantId: ctx.tenantId },
+        where: whereClause,
         include: { patient: { select: { id: true, fullName: true, phone: true } } },
         orderBy: { scheduledAt: 'desc' },
-        take: 100,
+        skip,
+        take: limit,
       }),
+      prisma.appointment.count({ where: whereClause }),
+      prisma.appointment.count({ where: { tenantId: ctx.tenantId } }),
       prisma.patient.findMany({
         where: { tenantId: ctx.tenantId },
         select: { id: true, fullName: true, phone: true },
         orderBy: { fullName: 'asc' },
+        take: 100,
       }),
     ]);
 
     res.status(200).json({
       data: appointments,
       patients,
+      pagination: {
+        page,
+        limit,
+        total: totalFiltered,
+        totalPages: Math.max(1, Math.ceil(totalFiltered / limit)),
+      },
       quota: {
         plan: ctx.plan,
-        used: appointments.length,
+        used: totalUsed,
         limit: ctx.plan === PlanTier.PRO ? null : ctx.appointmentQuota,
       },
     });
@@ -60,6 +92,9 @@ router.post('/', requireRole(Role.OWNER, Role.STAFF), async (req, res, next) => 
     const input = createAppointmentSchema.parse(req.body);
 
     const created = await prisma.$transaction(async (tx) => {
+      // Acquire exclusive row-level lock on Tenant so concurrent bookings cannot bypass FREE quota
+      await tx.$executeRaw`SELECT id FROM "Tenant" WHERE id = ${ctx.tenantId} FOR UPDATE`;
+
       const patient = await tx.patient.findFirst({
         where: { id: input.patientId, tenantId: ctx.tenantId },
       });

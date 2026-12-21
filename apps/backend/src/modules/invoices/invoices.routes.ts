@@ -13,6 +13,19 @@ const router = Router();
 
 router.use(requireAuth, requireTenantContext);
 
+const ALLOWED_TRANSITIONS: Record<InvoiceStatus, InvoiceStatus[]> = {
+  [InvoiceStatus.DRAFT]: [InvoiceStatus.ISSUED, InvoiceStatus.VOID],
+  [InvoiceStatus.ISSUED]: [InvoiceStatus.PAID, InvoiceStatus.VOID],
+  [InvoiceStatus.PAID]: [],
+  [InvoiceStatus.VOID]: [],
+};
+
+const listQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+  q: z.string().trim().max(100).optional(),
+});
+
 const createInvoiceSchema = z.object({
   patientId: z.string().min(1),
   appointmentId: z.string().min(1).optional(),
@@ -27,28 +40,62 @@ const updateInvoiceStatusSchema = z.object({
 router.get('/', async (req, res, next) => {
   try {
     const ctx = req.tenantContext!;
+    const { page, limit, q } = listQuerySchema.parse(req.query);
+    const skip = (page - 1) * limit;
+    const cacheResource = `invoices:list:p${page}:l${limit}:q${q ?? ''}`;
+
     const { data, cacheHit } = await getOrSetTenantCache(
       ctx.tenantId,
-      'invoices:list',
+      cacheResource,
       30,
       async () => {
-        const invoices = await prisma.invoice.findMany({
-          where: { tenantId: ctx.tenantId },
-          include: { patient: { select: { id: true, fullName: true } } },
-          orderBy: { createdAt: 'desc' },
-          take: 100,
-        });
+        const whereClause = {
+          tenantId: ctx.tenantId,
+          ...(q
+            ? {
+                OR: [
+                  { invoiceNumber: { contains: q, mode: 'insensitive' as const } },
+                  { patient: { fullName: { contains: q, mode: 'insensitive' as const } } },
+                ],
+              }
+            : {}),
+        };
 
-        const paidTotalCents = invoices
-          .filter((i) => i.status === InvoiceStatus.PAID)
-          .reduce((acc, i) => acc + i.totalCents, 0);
+        const [invoices, totalFiltered, groupedTotals] = await Promise.all([
+          prisma.invoice.findMany({
+            where: whereClause,
+            include: { patient: { select: { id: true, fullName: true } } },
+            orderBy: { createdAt: 'desc' },
+            skip,
+            take: limit,
+          }),
+          prisma.invoice.count({ where: whereClause }),
+          prisma.invoice.groupBy({
+            by: ['status'],
+            where: { tenantId: ctx.tenantId },
+            _sum: { totalCents: true },
+          }),
+        ]);
 
-        const outstandingCents = invoices
-          .filter((i) => i.status === InvoiceStatus.ISSUED || i.status === InvoiceStatus.DRAFT)
-          .reduce((acc, i) => acc + i.totalCents, 0);
+        let paidTotalCents = 0;
+        let outstandingCents = 0;
+        for (const row of groupedTotals) {
+          const sum = row._sum.totalCents ?? 0;
+          if (row.status === InvoiceStatus.PAID) {
+            paidTotalCents += sum;
+          } else if (row.status === InvoiceStatus.ISSUED || row.status === InvoiceStatus.DRAFT) {
+            outstandingCents += sum;
+          }
+        }
 
         return {
           invoices,
+          pagination: {
+            page,
+            limit,
+            total: totalFiltered,
+            totalPages: Math.max(1, Math.ceil(totalFiltered / limit)),
+          },
           summary: {
             paidTotalCents,
             outstandingCents,
@@ -58,7 +105,11 @@ router.get('/', async (req, res, next) => {
     );
 
     res.setHeader('X-Cache', cacheHit ? 'HIT' : 'MISS');
-    res.status(200).json({ data: data.invoices, summary: data.summary });
+    res.status(200).json({
+      data: data.invoices,
+      pagination: data.pagination,
+      summary: data.summary,
+    });
   } catch (err) {
     next(err);
   }
@@ -74,6 +125,15 @@ router.post('/', requireRole(Role.OWNER, Role.STAFF), async (req, res, next) => 
     });
     if (!patient) {
       throw new AppError(404, 'PATIENT_NOT_FOUND', 'Patient not found in this clinic');
+    }
+
+    if (input.appointmentId) {
+      const appt = await prisma.appointment.findFirst({
+        where: { id: input.appointmentId, tenantId: ctx.tenantId },
+      });
+      if (!appt) {
+        throw new AppError(404, 'APPOINTMENT_NOT_FOUND', 'Appointment not found in this clinic');
+      }
     }
 
     const totalCents = input.amountCents + input.taxCents;
@@ -106,7 +166,7 @@ router.post('/', requireRole(Role.OWNER, Role.STAFF), async (req, res, next) => 
       },
     });
 
-    await invalidateTenantCache(ctx.tenantId, 'invoices:list', 'dashboard:summary');
+    await invalidateTenantCache(ctx.tenantId, 'invoices:list:p1:l20:q', 'dashboard:summary');
     res.status(201).json({ data: invoice });
   } catch (err) {
     next(err);
@@ -126,6 +186,15 @@ router.patch('/:id/status', requireRole(Role.OWNER, Role.STAFF), async (req, res
       throw new AppError(404, 'INVOICE_NOT_FOUND', 'Invoice not found');
     }
 
+    const allowedNext = ALLOWED_TRANSITIONS[existing.status];
+    if (!allowedNext.includes(status)) {
+      throw new AppError(
+        409,
+        'INVALID_STATUS_TRANSITION',
+        `Cannot transition invoice from ${existing.status} to ${status}`,
+      );
+    }
+
     const updated = await prisma.invoice.update({
       where: { id: existing.id },
       data: {
@@ -137,7 +206,7 @@ router.patch('/:id/status', requireRole(Role.OWNER, Role.STAFF), async (req, res
       include: { patient: { select: { id: true, fullName: true } } },
     });
 
-    await invalidateTenantCache(ctx.tenantId, 'invoices:list', 'dashboard:summary');
+    await invalidateTenantCache(ctx.tenantId, 'invoices:list:p1:l20:q', 'dashboard:summary');
     res.status(200).json({ data: updated });
   } catch (err) {
     next(err);

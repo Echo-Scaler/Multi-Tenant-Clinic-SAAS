@@ -68,6 +68,37 @@ async function processStripeEvent(
           },
         });
       }
+    } else if (
+      event.type === 'customer.subscription.deleted' ||
+      event.type === 'invoice.payment_failed'
+    ) {
+      const subObj = event.data.object as {
+        customer?: string | null;
+        metadata?: { tenantId?: string };
+      };
+      const customerId = typeof subObj.customer === 'string' ? subObj.customer : null;
+      const targetTenant = subObj.metadata?.tenantId
+        ? await tx.tenant.findUnique({ where: { id: subObj.metadata.tenantId } })
+        : customerId
+          ? await tx.tenant.findFirst({ where: { stripeCustomerId: customerId } })
+          : null;
+
+      if (targetTenant) {
+        await tx.tenant.update({
+          where: { id: targetTenant.id },
+          data: { plan: PlanTier.FREE },
+        });
+        upgradedTenantId = targetTenant.id;
+        await tx.auditLog.create({
+          data: {
+            tenantId: targetTenant.id,
+            action: 'PLAN_DOWNGRADED_FREE',
+            resourceType: 'Tenant',
+            resourceId: targetTenant.id,
+            metadata: { stripeEventId: event.id, reason: event.type },
+          },
+        });
+      }
     }
 
     await tx.stripeWebhookEvent.create({
@@ -161,7 +192,7 @@ router.post(
   requireRole(Role.OWNER),
   async (req, res, next) => {
     try {
-      if (process.env.DEMO_MODE_ENABLED === 'false' && isLiveStripeKey()) {
+      if (process.env.DEMO_MODE_ENABLED !== 'true' && isLiveStripeKey()) {
         throw new AppError(403, 'SANDBOX_DISABLED', 'Sandbox simulator is disabled in live mode');
       }
 
