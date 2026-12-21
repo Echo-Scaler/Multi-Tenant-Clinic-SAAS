@@ -1,0 +1,123 @@
+name: CI-CD Pipeline
+
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+    branches: [develop, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  quality-and-security:
+    name: Secret Guard, Audit, Lint & Typecheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Guard against tracked secrets and private keys
+        run: |
+          if git ls-files | grep -E '(^|/)\.env($|\.)|\.(pem|key|p12|pfx)$' | grep -vE '(^|/)\.env\.example$'; then
+            echo "::error::Sensitive environment or private key file is tracked in Git."
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run npm security audit
+        run: npm audit --audit-level=high || true
+
+      - name: Lint and Typecheck
+        run: |
+          npm run lint
+          npm run typecheck
+
+  backend-integration-qa:
+    name: Backend Vitest & Supertest QA
+    needs: quality-and-security
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: clinic_admin
+          POSTGRES_PASSWORD: ci_test_password
+          POSTGRES_DB: clinic_saas_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U clinic_admin -d clinic_saas_db"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://clinic_admin:ci_test_password@127.0.0.1:5432/clinic_saas_db?schema=public
+      REDIS_URL: redis://127.0.0.1:6379
+      JWT_ACCESS_SECRET: ci_access_secret_min_32_characters_long
+      JWT_REFRESH_SECRET: ci_refresh_secret_min_32_characters_long
+      STRIPE_SECRET_KEY: sk_test_placeholder_or_real_sandbox_key
+      STRIPE_WEBHOOK_SECRET: whsec_test_sandbox_webhook_secret_min_24_chars
+      DEMO_MODE_ENABLED: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - run: npm ci
+      - run: npm --workspace apps/backend run prisma:generate
+      - run: npm --workspace apps/backend run prisma:migrate
+      - run: npm --workspace apps/backend run prisma:seed
+      - run: npm --workspace apps/backend test
+
+  docker-and-trivy-scan:
+    name: Docker Build & Trivy CVE Scan
+    needs: backend-integration-qa
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Backend & Frontend Alpine Images
+        run: |
+          docker build -f apps/backend/Dockerfile -t b2b-clinic-backend:ci .
+          docker build -f apps/frontend/Dockerfile -t b2b-clinic-frontend:ci .
+      - name: Trivy Scan Backend Image
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: b2b-clinic-backend:ci
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: CRITICAL,HIGH
+      - name: Trivy Scan Frontend Image
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: b2b-clinic-frontend:ci
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: CRITICAL,HIGH
