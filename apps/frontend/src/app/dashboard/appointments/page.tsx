@@ -84,7 +84,7 @@ export default function AppointmentsPage() {
           patientId,
           providerName,
           reason,
-          scheduledAt: new Date(Date.now() + 3600_000).toISOString(),
+          scheduledAt: new Date(Date.now() + 26 * 3600_000).toISOString(),
         }),
       });
       setReason('');
