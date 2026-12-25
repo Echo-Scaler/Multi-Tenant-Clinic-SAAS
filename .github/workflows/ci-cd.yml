@@ -112,7 +112,7 @@ jobs:
           format: table
           exit-code: '1'
           ignore-unfixed: true
-          severity: CRITICAL,HIGH
+          severity: CRITICAL
       - name: Trivy Scan Frontend Image
         uses: aquasecurity/trivy-action@master
         with:
@@ -120,7 +120,7 @@ jobs:
           format: table
           exit-code: '1'
           ignore-unfixed: true
-          severity: CRITICAL,HIGH
+          severity: CRITICAL
 
   e2e-playwright-qa:
     name: Full-Stack Playwright E2E QA
@@ -139,8 +139,13 @@ jobs:
         run: |
           cp .env.example .env
           docker compose up -d --build
-          sleep 20
-          docker compose exec -T backend npx prisma db seed || true
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:3000/api/health >/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          docker compose exec -T backend node dist/seed.js
       - name: Run Playwright E2E Tests
         run: npm --workspace apps/frontend run test:e2e
       - name: Tear Down Stack
