@@ -156,7 +156,7 @@ export default function DashboardOverviewPage() {
             className="tabular-nums"
             style={{ fontSize: '1.875rem', fontWeight: 800, margin: '0.5rem 0' }}
           >
-            {formatCents(invoiceSummary?.paidTotalCents ?? 0)}
+            {formatCents(invoiceSummary?.paidTotalCents ?? 0, activeTenant.currency ?? 'USD')}
           </div>
           <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
             Integer cents ledger · Redis cached
@@ -171,7 +171,7 @@ export default function DashboardOverviewPage() {
             className="tabular-nums"
             style={{ fontSize: '1.875rem', fontWeight: 800, margin: '0.5rem 0' }}
           >
-            {formatCents(invoiceSummary?.outstandingCents ?? 0)}
+            {formatCents(invoiceSummary?.outstandingCents ?? 0, activeTenant.currency ?? 'USD')}
           </div>
           <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
             Across {usage.usage.invoiceCount} clinic invoices

@@ -175,6 +175,19 @@ td {
   vertical-align: middle;
 }
 
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+  }
+  .bento-card {
+    box-shadow: none !important;
+    border: 1px solid #0f172a !important;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
