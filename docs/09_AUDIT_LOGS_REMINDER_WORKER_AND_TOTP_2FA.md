@@ -31,3 +31,13 @@
 2. **Excel 文字化け ကာကွယ်သော UTF-8 BOM (`\uFEFF`) နှင့် CSV Injection Defense:**
    - ဂျပန်ရုံးသုံး Microsoft Excel တွင် UTF-8 CSV ဖိုင်ဖွင့်ရာ၌ ဂျပန်စာလုံးများ ပျက်ခြင်း (文字化け) မဖြစ်စေရန် `\uFEFF` BOM byte ကို ရှေ့ဆုံးမှ ထည့်သွင်းပေးထားသည်။
    - Cell တန်ဖိုးများ `=`, `+`, `-`, `@` ဖြင့် စတင်နေပါက `'` prefix ခံပေးခြင်းဖြင့် OWASP CSV Formula Injection ရန်မှ ကာကွယ်ထားသည်။
+
+---
+
+## ၄။ Full-Stack QA စမ်းသပ်မှုရလဒ်များနှင့် ဖြေရှင်းခဲ့သော Error များ (Troubleshooting Log)
+
+1. **Playwright E2E Double-Booking Slot Collision (`409 TIME_SLOT_CONFLICT`):**
+   - **ဖြစ်ပွားပုံ:** `clinic-saas.spec.ts` Test 3 တွင် 25 ခုမြောက် Appointment (`Dr. Aye Chan`) ကို Book လုပ်ပြီး ၁ စက္ကန့်အတွင်း Stripe `PRO` သို့ Upgrade လုပ်ကာ 26 ခုမြောက် Appointment ကို တူညီသော ဆရာဝန် (`Dr. Aye Chan`) နှင့် တူညီသော အချိန် (`defaultScheduledLocal`) ဖြင့် ထပ်မံ Book လုပ်ရာ Step 07 ၏ Double-Booking Lock က `409 TIME_SLOT_CONFLICT` ဖြင့် မှန်ကန်စွာ တားဆီးခဲ့သည်။
+   - **ဖြေရှင်းချက် (`fix/e2e-slot-conflict-and-ci-seed`):** E2E test တွင် တူညီသော ဆရာဝန်/အချိန်ထပ်ပါက Conflict Alert ပြသကြောင်း ဦးစွာ စစ်ဆေးပြီးနောက်၊ ဒုတိယဆရာဝန် (`Dr. Thura`) သို့ ပြောင်းလဲ Book လုပ်ခြင်းဖြင့် Double-Booking Guard နှင့် PRO Quota Unlock နှစ်ခုလုံးကို E2E အဆင့်ထိ အတည်ပြုနိုင်ခဲ့သည် (`4/4 passed`)။
+2. **Hardened Production Container Seed (`node dist/seed.js`):**
+   - Trivy CVE ကာကွယ်ရန် Production runner image မှ `npm`/`npx` ကို ဖယ်ရှားထားသောကြောင့် `src/seed.ts` ကို `dist/seed.js` အဖြစ် Compile ထည့်သွင်းပေးခဲ့ရာ CI/CD Docker Compose stack အတွင်း `docker compose exec -T backend node dist/seed.js` ဖြင့် DevDependencies မလိုဘဲ တိုက်ရိုက် Seed လုပ်နိုင်ခဲ့သည်။

@@ -62,8 +62,15 @@ test.describe('ClinicSaaS End-to-End QA', () => {
     await page.getByTestId('upgrade-pro-btn').click();
     await expect(page.getByTestId('upgrade-success-banner')).toBeVisible();
 
-    // Verify 26th appointment now succeeds on PRO
+    // Verify Double-Booking Guard rejects overlapping slot for same doctor, then succeeds for distinct doctor on PRO
     await page.getByRole('link', { name: 'Appointments', exact: true }).click();
+    await page.getByLabel('Visit Reason').fill('E2E Double-Book Check');
+    await page.getByTestId('book-appointment-btn').click();
+    await expect(
+      page.getByText(/already has an active appointment during this time slot/i),
+    ).toBeVisible();
+
+    await page.getByLabel('Doctor / 担当医').fill('Dr. Thura');
     await page.getByLabel('Visit Reason').fill('E2E 26th PRO Unlocked');
     await page.getByTestId('book-appointment-btn').click();
     await expect(page.getByText('E2E 26th PRO Unlocked')).toBeVisible();
