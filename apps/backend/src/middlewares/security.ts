@@ -42,9 +42,13 @@ export function strictCors() {
   });
 }
 
+export function permissionsPolicyHeader(_req: Request, res: Response, next: NextFunction): void {
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  next();
+}
+
 export function noStoreHipaaCache(_req: Request, res: Response, next: NextFunction): void {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   res.setHeader('Pragma', 'no-cache');
-  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   next();
 }
