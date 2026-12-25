@@ -16,6 +16,16 @@ export class AppError extends Error {
 }
 
 export function errorHandler(err: unknown, req: Request, res: Response, _next: NextFunction): void {
+  if (err instanceof SyntaxError && 'status' in err && err.status === 400) {
+    res.status(400).json({
+      error: {
+        code: 'INVALID_JSON',
+        message: 'Malformed JSON request body',
+      },
+    });
+    return;
+  }
+
   if (err instanceof ZodError) {
     res.status(422).json({
       error: {

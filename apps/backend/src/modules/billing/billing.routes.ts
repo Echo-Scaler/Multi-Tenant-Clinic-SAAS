@@ -44,26 +44,31 @@ async function processStripeEvent(
     if (event.type === 'checkout.session.completed') {
       const session = event.data.object as Stripe.Checkout.Session;
       const tenantId = session.metadata?.tenantId;
-      if (tenantId) {
+      const targetTenant = tenantId
+        ? await tx.tenant.findUnique({ where: { id: tenantId } })
+        : null;
+      if (targetTenant) {
         await tx.tenant.update({
-          where: { id: tenantId },
+          where: { id: targetTenant.id },
           data: {
             plan: PlanTier.PRO,
             stripeCustomerId:
-              typeof session.customer === 'string' ? session.customer : `cus_test_${tenantId}`,
+              typeof session.customer === 'string'
+                ? session.customer
+                : `cus_test_${targetTenant.id}`,
             stripeSubscriptionId:
               typeof session.subscription === 'string'
                 ? session.subscription
-                : `sub_test_${tenantId}`,
+                : `sub_test_${targetTenant.id}`,
           },
         });
-        upgradedTenantId = tenantId;
+        upgradedTenantId = targetTenant.id;
         await tx.auditLog.create({
           data: {
-            tenantId,
+            tenantId: targetTenant.id,
             action: 'PLAN_UPGRADED_PRO',
             resourceType: 'Tenant',
-            resourceId: tenantId,
+            resourceId: targetTenant.id,
             metadata: { stripeEventId: event.id },
           },
         });
