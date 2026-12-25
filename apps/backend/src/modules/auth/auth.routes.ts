@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { prisma } from '../../config/prisma.js';
 import { getRedisClient } from '../../config/redis.js';
 import {
+  getAccessSecret,
   getRefreshSecret,
   requireAuth,
   signAccessToken,
@@ -14,6 +15,13 @@ import {
 } from '../../middlewares/auth.js';
 import { createRateLimiter } from '../../middlewares/rateLimiter.js';
 import { AppError } from '../../utils/errors.js';
+import {
+  buildOtpAuthUri,
+  decryptTotpSecret,
+  encryptTotpSecret,
+  generateBase32Secret,
+  verifyTotpCode,
+} from '../../utils/totp.js';
 
 const router = Router();
 
@@ -29,7 +37,13 @@ const loginSchema = z.object({
 });
 
 const demoPersonaSchema = z.object({
-  persona: z.enum(['sunrise_owner', 'sunrise_staff', 'sunrise_viewer', 'metro_owner']),
+  persona: z.enum([
+    'sunrise_owner',
+    'sunrise_staff',
+    'sunrise_viewer',
+    'metro_owner',
+    'sakura_owner',
+  ]),
 });
 
 const DEMO_PERSONA_MAP: Record<
@@ -40,7 +54,34 @@ const DEMO_PERSONA_MAP: Record<
   sunrise_staff: { email: 'staff@sunrisedental.demo', clinicSlug: 'sunrise-dental' },
   sunrise_viewer: { email: 'viewer@sunrisedental.demo', clinicSlug: 'sunrise-dental' },
   metro_owner: { email: 'owner@metroheart.demo', clinicSlug: 'metro-heart' },
+  sakura_owner: { email: 'owner@sakuratokyo.demo', clinicSlug: 'sakura-tokyo' },
 };
+
+function mapMembershipDto(m: {
+  tenantId: string;
+  role: import('@prisma/client').Role;
+  tenant: {
+    slug: string;
+    name: string;
+    plan: import('@prisma/client').PlanTier;
+    appointmentQuota: number;
+    currency: string;
+    qualifiedInvoiceNumber: string | null;
+    timezone: string;
+  };
+}) {
+  return {
+    tenantId: m.tenantId,
+    tenantSlug: m.tenant.slug,
+    tenantName: m.tenant.name,
+    plan: m.tenant.plan,
+    appointmentQuota: m.tenant.appointmentQuota,
+    currency: m.tenant.currency,
+    qualifiedInvoiceNumber: m.tenant.qualifiedInvoiceNumber,
+    timezone: m.tenant.timezone,
+    role: m.role,
+  };
+}
 
 function cookieOptions(maxAgeMs: number) {
   const isSecure = process.env.COOKIE_SECURE === 'true';
@@ -118,18 +159,29 @@ router.post('/login', authRateLimit, async (req, res, next) => {
       throw new AppError(401, 'INVALID_CREDENTIALS', 'Invalid email or password');
     }
 
+    if (user.totpEnabled && user.totpSecretEncrypted) {
+      const challengeToken = jwt.sign(
+        { sub: user.id, purpose: '2fa_challenge' },
+        getAccessSecret(),
+        { expiresIn: '5m' },
+      );
+      res.status(200).json({
+        requiresTwoFactor: true,
+        challengeToken,
+      });
+      return;
+    }
+
     await issueSessionCookies(user, res);
 
     res.status(200).json({
-      user: { id: user.id, email: user.email, fullName: user.fullName },
-      memberships: user.memberships.map((m) => ({
-        tenantId: m.tenantId,
-        tenantSlug: m.tenant.slug,
-        tenantName: m.tenant.name,
-        plan: m.tenant.plan,
-        appointmentQuota: m.tenant.appointmentQuota,
-        role: m.role,
-      })),
+      user: {
+        id: user.id,
+        email: user.email,
+        fullName: user.fullName,
+        totpEnabled: user.totpEnabled,
+      },
+      memberships: user.memberships.map(mapMembershipDto),
     });
   } catch (err) {
     next(err);
@@ -165,16 +217,14 @@ router.post('/demo-login', authRateLimit, async (req, res, next) => {
       user.memberships.find((m) => m.tenant.slug === target.clinicSlug) ?? user.memberships[0];
 
     res.status(200).json({
-      user: { id: user.id, email: user.email, fullName: user.fullName },
+      user: {
+        id: user.id,
+        email: user.email,
+        fullName: user.fullName,
+        totpEnabled: user.totpEnabled,
+      },
       activeTenantId: activeMembership?.tenantId ?? null,
-      memberships: user.memberships.map((m) => ({
-        tenantId: m.tenantId,
-        tenantSlug: m.tenant.slug,
-        tenantName: m.tenant.name,
-        plan: m.tenant.plan,
-        appointmentQuota: m.tenant.appointmentQuota,
-        role: m.role,
-      })),
+      memberships: user.memberships.map(mapMembershipDto),
     });
   } catch (err) {
     next(err);
@@ -247,15 +297,146 @@ router.get('/me', requireAuth, async (req, res, next) => {
     }
 
     res.status(200).json({
-      user: { id: user.id, email: user.email, fullName: user.fullName },
-      memberships: user.memberships.map((m) => ({
-        tenantId: m.tenantId,
-        tenantSlug: m.tenant.slug,
-        tenantName: m.tenant.name,
-        plan: m.tenant.plan,
-        appointmentQuota: m.tenant.appointmentQuota,
-        role: m.role,
-      })),
+      user: {
+        id: user.id,
+        email: user.email,
+        fullName: user.fullName,
+        totpEnabled: user.totpEnabled,
+      },
+      memberships: user.memberships.map(mapMembershipDto),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const totpCodeSchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .regex(/^\d{6}$/, 'TOTP code must be 6 digits'),
+});
+
+const verifyTwoFactorLoginSchema = z.object({
+  challengeToken: z.string().min(10),
+  code: z
+    .string()
+    .trim()
+    .regex(/^\d{6}$/, 'TOTP code must be 6 digits'),
+});
+
+router.post('/2fa/setup', requireAuth, async (req, res, next) => {
+  try {
+    const user = await prisma.user.findUniqueOrThrow({ where: { id: req.authUser!.userId } });
+    const secret = generateBase32Secret(20);
+    const encrypted = encryptTotpSecret(secret);
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { totpSecretEncrypted: encrypted },
+    });
+
+    res.status(200).json({
+      data: {
+        secret,
+        otpauthUri: buildOtpAuthUri(user.email, secret),
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/2fa/enable', requireAuth, async (req, res, next) => {
+  try {
+    const { code } = totpCodeSchema.parse(req.body);
+    const user = await prisma.user.findUniqueOrThrow({ where: { id: req.authUser!.userId } });
+    if (!user.totpSecretEncrypted) {
+      throw new AppError(400, 'TOTP_NOT_INITIALIZED', 'Run 2FA setup first');
+    }
+
+    const secret = decryptTotpSecret(user.totpSecretEncrypted);
+    if (!verifyTotpCode(secret, code)) {
+      throw new AppError(401, 'INVALID_TOTP_CODE', 'Invalid 6-digit authenticator code');
+    }
+
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { totpEnabled: true },
+    });
+
+    res.status(200).json({ data: { totpEnabled: true } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/2fa/disable', requireAuth, async (req, res, next) => {
+  try {
+    const { code } = totpCodeSchema.parse(req.body);
+    const user = await prisma.user.findUniqueOrThrow({ where: { id: req.authUser!.userId } });
+    if (!user.totpEnabled || !user.totpSecretEncrypted) {
+      throw new AppError(400, 'TOTP_NOT_ENABLED', '2FA is not currently enabled');
+    }
+
+    const secret = decryptTotpSecret(user.totpSecretEncrypted);
+    if (!verifyTotpCode(secret, code)) {
+      throw new AppError(401, 'INVALID_TOTP_CODE', 'Invalid 6-digit authenticator code');
+    }
+
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { totpEnabled: false, totpSecretEncrypted: null },
+    });
+
+    res.status(200).json({ data: { totpEnabled: false } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/2fa/verify-login', authRateLimit, async (req, res, next) => {
+  try {
+    const { challengeToken, code } = verifyTwoFactorLoginSchema.parse(req.body);
+    let decoded: { sub: string; purpose: string };
+    try {
+      decoded = jwt.verify(challengeToken, getAccessSecret()) as { sub: string; purpose: string };
+    } catch {
+      throw new AppError(401, 'INVALID_CHALLENGE', '2FA challenge expired or invalid');
+    }
+
+    if (decoded.purpose !== '2fa_challenge') {
+      throw new AppError(401, 'INVALID_CHALLENGE', 'Invalid challenge token purpose');
+    }
+
+    const user = await prisma.user.findUnique({
+      where: { id: decoded.sub },
+      include: {
+        memberships: {
+          include: { tenant: true },
+          orderBy: { createdAt: 'asc' },
+        },
+      },
+    });
+
+    if (!user || !user.totpEnabled || !user.totpSecretEncrypted) {
+      throw new AppError(401, 'TOTP_NOT_ENABLED', '2FA is not enabled for this account');
+    }
+
+    const secret = decryptTotpSecret(user.totpSecretEncrypted);
+    if (!verifyTotpCode(secret, code)) {
+      throw new AppError(401, 'INVALID_TOTP_CODE', 'Invalid 6-digit authenticator code');
+    }
+
+    await issueSessionCookies(user, res);
+
+    res.status(200).json({
+      user: {
+        id: user.id,
+        email: user.email,
+        fullName: user.fullName,
+        totpEnabled: user.totpEnabled,
+      },
+      memberships: user.memberships.map(mapMembershipDto),
     });
   } catch (err) {
     next(err);

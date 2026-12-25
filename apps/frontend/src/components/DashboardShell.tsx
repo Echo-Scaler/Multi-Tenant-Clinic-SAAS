@@ -4,7 +4,9 @@ import {
   Building2,
   CalendarDays,
   CreditCard,
+  FileCheck2,
   FileText,
+  KeyRound,
   LayoutDashboard,
   LogOut,
   ShieldCheck,
@@ -14,45 +16,54 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { type Role, useClinic } from '@/lib/clinic-context';
+import { type TranslationKey, useLocale } from '@/lib/i18n';
 
 const NAV_ITEMS: Array<{
   href: string;
-  label: string;
+  labelKey: TranslationKey;
   icon: typeof LayoutDashboard;
   roles: Role[];
 }> = [
   {
     href: '/dashboard',
-    label: 'Overview',
+    labelKey: 'navOverview',
     icon: LayoutDashboard,
     roles: ['OWNER', 'STAFF', 'VIEWER'],
   },
   {
     href: '/dashboard/patients',
-    label: 'Patients',
+    labelKey: 'navPatients',
     icon: Users,
     roles: ['OWNER', 'STAFF', 'VIEWER'],
   },
   {
     href: '/dashboard/appointments',
-    label: 'Appointments',
+    labelKey: 'navAppointments',
     icon: CalendarDays,
     roles: ['OWNER', 'STAFF', 'VIEWER'],
   },
   {
     href: '/dashboard/invoices',
-    label: 'Invoices',
+    labelKey: 'navInvoices',
     icon: FileText,
     roles: ['OWNER', 'STAFF', 'VIEWER'],
   },
-  { href: '/dashboard/team', label: 'Team & Roles', icon: ShieldCheck, roles: ['OWNER'] },
-  { href: '/dashboard/billing', label: 'Plan & Billing', icon: CreditCard, roles: ['OWNER'] },
+  { href: '/dashboard/team', labelKey: 'navTeam', icon: ShieldCheck, roles: ['OWNER'] },
+  { href: '/dashboard/audit-logs', labelKey: 'navAudit', icon: FileCheck2, roles: ['OWNER'] },
+  {
+    href: '/dashboard/security',
+    labelKey: 'navSecurity',
+    icon: KeyRound,
+    roles: ['OWNER', 'STAFF', 'VIEWER'],
+  },
+  { href: '/dashboard/billing', labelKey: 'navBilling', icon: CreditCard, roles: ['OWNER'] },
 ];
 
 export function DashboardShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const { user, memberships, activeTenant, switchTenant, logout, loading } = useClinic();
+  const { locale, setLocale, t } = useLocale();
 
   async function handleLogout() {
     await logout();
@@ -63,8 +74,9 @@ export function DashboardShell({ children }: { children: ReactNode }) {
   return (
     <div style={{ display: 'flex', minHeight: '100vh', background: 'var(--bg-canvas)' }}>
       <aside
+        className="no-print"
         style={{
-          width: '260px',
+          width: '268px',
           background: 'var(--bg-sidebar)',
           color: '#f8fafc',
           padding: '1.5rem 1rem',
@@ -76,7 +88,10 @@ export function DashboardShell({ children }: { children: ReactNode }) {
       >
         <div>
           <div
-            style={{ padding: '0 0.5rem 1.5rem', borderBottom: '1px solid rgba(255,255,255,0.1)' }}
+            style={{
+              padding: '0 0.5rem 1.25rem',
+              borderBottom: '1px solid rgba(255,255,255,0.1)',
+            }}
           >
             <div
               style={{
@@ -87,19 +102,35 @@ export function DashboardShell({ children }: { children: ReactNode }) {
                 color: '#5eead4',
               }}
             >
-              ClinicSaaS Multi-Tenant
+              ClinicSaaS · Japan v2.0
             </div>
             <div style={{ fontSize: '1.125rem', fontWeight: 700, marginTop: '0.25rem' }}>
               {activeTenant?.tenantName ?? 'Loading Clinic...'}
             </div>
             {activeTenant && (
-              <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.625rem' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  gap: '0.375rem',
+                  flexWrap: 'wrap',
+                  marginTop: '0.625rem',
+                }}
+              >
                 <span
                   className={activeTenant.plan === 'PRO' ? 'badge badge-pro' : 'badge badge-warn'}
                 >
                   {activeTenant.plan}
                 </span>
                 <span className="badge badge-free">{activeTenant.role}</span>
+                <span className="badge badge-free">{activeTenant.currency ?? 'USD'}</span>
+              </div>
+            )}
+            {activeTenant?.qualifiedInvoiceNumber && (
+              <div
+                className="tabular-nums"
+                style={{ marginTop: '0.5rem', fontSize: '0.72rem', color: '#94a3b8' }}
+              >
+                適格請求書: {activeTenant.qualifiedInvoiceNumber}
               </div>
             )}
           </div>
@@ -107,17 +138,19 @@ export function DashboardShell({ children }: { children: ReactNode }) {
           <nav
             aria-label="Main Navigation"
             style={{
-              marginTop: '1.25rem',
+              marginTop: '1.125rem',
               display: 'flex',
               flexDirection: 'column',
-              gap: '0.375rem',
+              gap: '0.3rem',
             }}
           >
             {NAV_ITEMS.filter(
               (item) => !activeTenant || item.roles.includes(activeTenant.role),
             ).map((item) => {
               const Icon = item.icon;
-              const isActive = pathname === item.href;
+              const isActive =
+                pathname === item.href ||
+                (item.href !== '/dashboard' && pathname.startsWith(item.href));
               return (
                 <Link
                   key={item.href}
@@ -127,17 +160,17 @@ export function DashboardShell({ children }: { children: ReactNode }) {
                     alignItems: 'center',
                     gap: '0.75rem',
                     minHeight: '44px',
-                    padding: '0.625rem 0.875rem',
+                    padding: '0.55rem 0.875rem',
                     borderRadius: '10px',
                     textDecoration: 'none',
-                    fontSize: '0.9rem',
+                    fontSize: '0.88rem',
                     fontWeight: isActive ? 700 : 500,
                     color: isActive ? '#ffffff' : '#cbd5e1',
                     background: isActive ? 'rgba(20, 184, 166, 0.22)' : 'transparent',
                   }}
                 >
                   <Icon size={18} />
-                  <span>{item.label}</span>
+                  <span>{t(item.labelKey)}</span>
                 </Link>
               );
             })}
@@ -163,13 +196,14 @@ export function DashboardShell({ children }: { children: ReactNode }) {
             }}
           >
             <LogOut size={16} />
-            <span>Sign Out</span>
+            <span>{t('signOut')}</span>
           </button>
         </div>
       </aside>
 
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
         <header
+          className="no-print"
           style={{
             background: '#ffffff',
             borderBottom: '1px solid var(--border-hairline)',
@@ -187,7 +221,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
               htmlFor="tenant-switcher"
               style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-secondary)' }}
             >
-              Active Clinic:
+              {t('activeClinic')}
             </label>
             <select
               id="tenant-switcher"
@@ -197,26 +231,79 @@ export function DashboardShell({ children }: { children: ReactNode }) {
               className="input"
               style={{
                 width: 'auto',
-                minWidth: '230px',
+                minWidth: '240px',
                 minHeight: '40px',
                 padding: '0.375rem 0.75rem',
               }}
             >
               {memberships.map((m) => (
                 <option key={m.tenantId} value={m.tenantId}>
-                  {m.tenantName} ({m.plan} · {m.role})
+                  {m.tenantName} ({m.plan} · {m.currency ?? 'USD'} · {m.role})
                 </option>
               ))}
             </select>
           </div>
 
-          <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-            {loading ? 'Syncing session...' : 'Tenant Isolation & RBAC Active'}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+            <div
+              role="group"
+              aria-label="Language switcher"
+              style={{
+                display: 'inline-flex',
+                border: '1px solid var(--border-hairline)',
+                borderRadius: '10px',
+                overflow: 'hidden',
+              }}
+            >
+              <button
+                type="button"
+                data-testid="locale-en"
+                onClick={() => setLocale('en')}
+                style={{
+                  minHeight: '36px',
+                  padding: '0.25rem 0.75rem',
+                  border: 'none',
+                  cursor: 'pointer',
+                  fontSize: '0.78rem',
+                  fontWeight: 700,
+                  background: locale === 'en' ? 'var(--accent-primary)' : '#ffffff',
+                  color: locale === 'en' ? '#ffffff' : 'var(--text-secondary)',
+                }}
+              >
+                EN
+              </button>
+              <button
+                type="button"
+                data-testid="locale-ja"
+                onClick={() => setLocale('ja')}
+                style={{
+                  minHeight: '36px',
+                  padding: '0.25rem 0.75rem',
+                  border: 'none',
+                  cursor: 'pointer',
+                  fontSize: '0.78rem',
+                  fontWeight: 700,
+                  background: locale === 'ja' ? 'var(--accent-primary)' : '#ffffff',
+                  color: locale === 'ja' ? '#ffffff' : 'var(--text-secondary)',
+                }}
+              >
+                日本語
+              </button>
+            </div>
+            <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+              {loading ? 'Syncing...' : 'JST (UTC+9)'}
+            </span>
           </div>
         </header>
 
         <main
-          style={{ flex: 1, padding: '2rem', maxWidth: '1280px', width: '100%', margin: '0 auto' }}
+          style={{
+            flex: 1,
+            padding: '2rem',
+            maxWidth: '1280px',
+            width: '100%',
+            margin: '0 auto',
+          }}
         >
           {children}
         </main>

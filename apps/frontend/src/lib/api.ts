@@ -74,15 +74,24 @@ export async function apiFetch<T>(
   return (await res.json()) as T;
 }
 
-export function formatCents(cents: number, currency = 'USD'): string {
+export function formatCents(amountMinor: number, currency = 'USD'): string {
+  if (currency.toUpperCase() === 'JPY') {
+    return new Intl.NumberFormat('ja-JP', {
+      style: 'currency',
+      currency: 'JPY',
+      maximumFractionDigits: 0,
+    }).format(amountMinor);
+  }
   return new Intl.NumberFormat('en-US', {
     style: 'currency',
     currency,
-  }).format(cents / 100);
+  }).format(amountMinor / 100);
 }
 
-export function formatDateTime(iso: string): string {
-  return new Date(iso).toLocaleString('en-US', {
+export function formatDateTime(iso: string, locale: 'en' | 'ja' = 'en'): string {
+  return new Date(iso).toLocaleString(locale === 'ja' ? 'ja-JP' : 'en-US', {
+    timeZone: 'Asia/Tokyo',
+    year: locale === 'ja' ? 'numeric' : undefined,
     month: 'short',
     day: 'numeric',
     hour: '2-digit',

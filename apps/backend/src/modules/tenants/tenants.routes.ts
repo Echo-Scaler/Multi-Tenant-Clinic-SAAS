@@ -26,6 +26,9 @@ router.get('/', async (req, res, next) => {
         tenantName: m.tenant.name,
         plan: m.tenant.plan,
         appointmentQuota: m.tenant.appointmentQuota,
+        currency: m.tenant.currency,
+        qualifiedInvoiceNumber: m.tenant.qualifiedInvoiceNumber,
+        timezone: m.tenant.timezone,
         role: m.role,
       })),
     });
@@ -129,5 +132,34 @@ router.patch(
     }
   },
 );
+
+const updateSettingsSchema = z.object({
+  qualifiedInvoiceNumber: z
+    .string()
+    .trim()
+    .regex(/^T\d{13}$/, 'Qualified Invoice Number (登録番号) must be T followed by 13 digits')
+    .nullable()
+    .optional(),
+  currency: z.enum(['JPY', 'USD']).optional(),
+});
+
+router.patch('/settings', requireTenantContext, requireRole(Role.OWNER), async (req, res, next) => {
+  try {
+    const ctx = req.tenantContext!;
+    const input = updateSettingsSchema.parse(req.body);
+    const updated = await prisma.tenant.update({
+      where: { id: ctx.tenantId },
+      data: {
+        ...(input.qualifiedInvoiceNumber !== undefined
+          ? { qualifiedInvoiceNumber: input.qualifiedInvoiceNumber }
+          : {}),
+        ...(input.currency !== undefined ? { currency: input.currency } : {}),
+      },
+    });
+    res.status(200).json({ data: updated });
+  } catch (err) {
+    next(err);
+  }
+});
 
 export { router as tenantsRouter };

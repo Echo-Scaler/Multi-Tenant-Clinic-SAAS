@@ -11,6 +11,9 @@ export interface TenantContext {
   role: Role;
   plan: PlanTier;
   appointmentQuota: number;
+  currency: string;
+  qualifiedInvoiceNumber: string | null;
+  timezone: string;
 }
 
 declare module 'express-serve-static-core' {
@@ -53,7 +56,6 @@ export async function requireTenantContext(
     });
 
     if (!membership) {
-      // Anti-enumeration: deny cross-tenant access deterministically
       throw new AppError(403, 'TENANT_ACCESS_DENIED', 'Access denied for the requested clinic');
     }
 
@@ -65,6 +67,9 @@ export async function requireTenantContext(
       role: membership.role,
       plan: membership.tenant.plan,
       appointmentQuota: membership.tenant.appointmentQuota,
+      currency: membership.tenant.currency,
+      qualifiedInvoiceNumber: membership.tenant.qualifiedInvoiceNumber,
+      timezone: membership.tenant.timezone,
     };
 
     next();
