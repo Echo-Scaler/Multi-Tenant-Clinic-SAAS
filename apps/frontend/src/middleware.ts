@@ -15,7 +15,13 @@ export function middleware(request: NextRequest) {
     return NextResponse.redirect(dashUrl);
   }
 
-  return NextResponse.next();
+  const response = NextResponse.next();
+  if (pathname.startsWith('/dashboard')) {
+    // HIPAA Security Rule / APPI safeguard: prevent browser/proxy caching of clinical ePHI views
+    response.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    response.headers.set('Pragma', 'no-cache');
+  }
+  return response;
 }
 
 export const config = {

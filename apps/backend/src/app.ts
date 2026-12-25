@@ -4,7 +4,12 @@ import { pinoHttp } from 'pino-http';
 import { prisma } from './config/prisma.js';
 import { getRedisClient } from './config/redis.js';
 import { createRateLimiter } from './middlewares/rateLimiter.js';
-import { noStoreHipaaCache, securityHelmet, strictCors } from './middlewares/security.js';
+import {
+  noStoreHipaaCache,
+  permissionsPolicyHeader,
+  securityHelmet,
+  strictCors,
+} from './middlewares/security.js';
 import { appointmentsRouter } from './modules/appointments/appointments.routes.js';
 import { auditRouter } from './modules/audit/audit.routes.js';
 import { authRouter } from './modules/auth/auth.routes.js';
@@ -21,6 +26,7 @@ export function createApp() {
 
   app.set('trust proxy', 1);
   app.use(securityHelmet());
+  app.use(permissionsPolicyHeader);
   app.use(strictCors());
   app.use(cookieParser());
 

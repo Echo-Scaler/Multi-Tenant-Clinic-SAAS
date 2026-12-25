@@ -17,8 +17,8 @@ const querySchema = z.object({
 });
 
 function escapeCsvCell(raw: string): string {
-  // Neutralize CSV formula injection (=, +, -, @) per OWASP CSV export security guidelines
-  const safe = /^[=+\-@]/.test(raw) ? `'${raw}` : raw;
+  // Neutralize CSV formula injection (=, +, -, @, tab, CR) per OWASP CSV export security guidelines
+  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
   return `"${safe.replace(/"/g, '""')}"`;
 }
 
