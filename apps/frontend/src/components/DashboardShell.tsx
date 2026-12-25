@@ -7,6 +7,7 @@ import {
   FileText,
   LayoutDashboard,
   LogOut,
+  ShieldCheck,
   Users,
 } from 'lucide-react';
 import Link from 'next/link';
@@ -44,6 +45,7 @@ const NAV_ITEMS: Array<{
     icon: FileText,
     roles: ['OWNER', 'STAFF', 'VIEWER'],
   },
+  { href: '/dashboard/team', label: 'Team & Roles', icon: ShieldCheck, roles: ['OWNER'] },
   { href: '/dashboard/billing', label: 'Plan & Billing', icon: CreditCard, roles: ['OWNER'] },
 ];
 
