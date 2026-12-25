@@ -1,4 +1,4 @@
-import { InvoiceStatus, Role } from '@prisma/client';
+import { CareType, InvoiceStatus, PaymentMethod, Role } from '@prisma/client';
 import { Router } from 'express';
 import crypto from 'node:crypto';
 import { z } from 'zod';
@@ -31,16 +31,88 @@ const listQuerySchema = z.object({
   q: z.string().trim().max(100).optional(),
 });
 
-const createInvoiceSchema = z.object({
-  patientId: z.string().min(1),
-  appointmentId: z.string().min(1).optional(),
-  amountCents: z.number().int().positive().max(100_000_000),
-  taxCents: z.number().int().min(0).max(50_000_000).default(0),
-});
+const createInvoiceSchema = z
+  .object({
+    patientId: z.string().min(1),
+    appointmentId: z.string().min(1).optional(),
+    careType: z.nativeEnum(CareType).default(CareType.SELF_PAY),
+    grossAmount: z.number().int().positive().max(100_000_000).optional(),
+    copayRatePercent: z
+      .number()
+      .int()
+      .refine((v) => [10, 20, 30, 100].includes(v))
+      .optional(),
+    taxRatePercent: z
+      .number()
+      .int()
+      .refine((v) => [0, 8, 10].includes(v))
+      .optional(),
+    amountCents: z.number().int().positive().max(100_000_000).optional(),
+    taxCents: z.number().int().min(0).max(50_000_000).optional(),
+    paymentMethod: z.nativeEnum(PaymentMethod).optional(),
+  })
+  .refine((data) => data.grossAmount !== undefined || data.amountCents !== undefined, {
+    message: 'Either grossAmount or amountCents must be provided',
+  });
 
 const updateInvoiceStatusSchema = z.object({
   status: z.nativeEnum(InvoiceStatus),
+  paymentMethod: z.nativeEnum(PaymentMethod).optional(),
 });
+
+export function calculateClinicBilling(params: {
+  careType: CareType;
+  grossAmount?: number;
+  copayRatePercent?: number;
+  taxRatePercent?: number;
+  amountCents?: number;
+  taxCents?: number;
+  patientDefaultCopay: number;
+}) {
+  if (params.grossAmount !== undefined) {
+    if (params.careType === CareType.INSURANCE) {
+      // Japanese Health Insurance (保険診療): Tax-exempt (非課税 0%), patient pays 10% / 20% / 30% co-pay
+      const copay = params.copayRatePercent ?? params.patientDefaultCopay ?? 30;
+      const subtotal = Math.round((params.grossAmount * copay) / 100);
+      return {
+        careType: CareType.INSURANCE,
+        grossAmount: params.grossAmount,
+        copayRatePercent: copay,
+        taxRatePercent: 0,
+        amountCents: subtotal,
+        taxCents: 0,
+        totalCents: subtotal,
+      };
+    }
+
+    // Self-Pay (自由診療): 100% patient burden + Japanese Consumption Tax (floor 切り捨て rounding)
+    const taxRate = params.taxRatePercent ?? 10;
+    const subtotal = params.grossAmount;
+    const tax = Math.floor((subtotal * taxRate) / 100);
+    return {
+      careType: CareType.SELF_PAY,
+      grossAmount: params.grossAmount,
+      copayRatePercent: 100,
+      taxRatePercent: taxRate,
+      amountCents: subtotal,
+      taxCents: tax,
+      totalCents: subtotal + tax,
+    };
+  }
+
+  const subtotal = params.amountCents!;
+  const tax = params.taxCents ?? 0;
+  const inferredRate = subtotal > 0 && tax > 0 ? Math.round((tax / subtotal) * 100) : 0;
+  return {
+    careType: params.careType,
+    grossAmount: subtotal,
+    copayRatePercent: 100,
+    taxRatePercent: [0, 8, 10].includes(inferredRate) ? inferredRate : 10,
+    amountCents: subtotal,
+    taxCents: tax,
+    totalCents: subtotal + tax,
+  };
+}
 
 router.get('/', async (req, res, next) => {
   try {
@@ -62,6 +134,8 @@ router.get('/', async (req, res, next) => {
                 OR: [
                   { invoiceNumber: { contains: q, mode: 'insensitive' as const } },
                   { patient: { fullName: { contains: q, mode: 'insensitive' as const } } },
+                  { patient: { furigana: { contains: q, mode: 'insensitive' as const } } },
+                  { patient: { patientCode: { contains: q, mode: 'insensitive' as const } } },
                 ],
               }
             : {}),
@@ -70,7 +144,11 @@ router.get('/', async (req, res, next) => {
         const [invoices, totalFiltered, groupedTotals] = await Promise.all([
           prisma.invoice.findMany({
             where: whereClause,
-            include: { patient: { select: { id: true, fullName: true } } },
+            include: {
+              patient: {
+                select: { id: true, patientCode: true, fullName: true, furigana: true },
+              },
+            },
             orderBy: { createdAt: 'desc' },
             skip,
             take: limit,
@@ -105,6 +183,7 @@ router.get('/', async (req, res, next) => {
           summary: {
             paidTotalCents,
             outstandingCents,
+            currency: ctx.currency,
           },
         };
       },
@@ -116,6 +195,54 @@ router.get('/', async (req, res, next) => {
       pagination: data.pagination,
       summary: data.summary,
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/:id', async (req, res, next) => {
+  try {
+    const ctx = req.tenantContext!;
+    const id = String(req.params.id);
+    const invoice = await prisma.invoice.findFirst({
+      where: { id, tenantId: ctx.tenantId },
+      include: {
+        patient: {
+          select: {
+            id: true,
+            patientCode: true,
+            fullName: true,
+            furigana: true,
+            insurerNumber: true,
+            copayRatePercent: true,
+          },
+        },
+        tenant: {
+          select: {
+            id: true,
+            name: true,
+            currency: true,
+            qualifiedInvoiceNumber: true,
+            timezone: true,
+          },
+        },
+        appointment: {
+          select: {
+            id: true,
+            providerName: true,
+            roomName: true,
+            reason: true,
+            scheduledAt: true,
+          },
+        },
+      },
+    });
+
+    if (!invoice) {
+      throw new AppError(404, 'INVOICE_NOT_FOUND', 'Invoice not found');
+    }
+
+    res.status(200).json({ data: invoice });
   } catch (err) {
     next(err);
   }
@@ -142,7 +269,16 @@ router.post('/', requireRole(Role.OWNER, Role.STAFF), async (req, res, next) => 
       }
     }
 
-    const totalCents = input.amountCents + input.taxCents;
+    const calc = calculateClinicBilling({
+      careType: input.careType,
+      grossAmount: input.grossAmount,
+      copayRatePercent: input.copayRatePercent,
+      taxRatePercent: input.taxRatePercent,
+      amountCents: input.amountCents,
+      taxCents: input.taxCents,
+      patientDefaultCopay: patient.copayRatePercent,
+    });
+
     const invoiceNumber = `INV-${ctx.tenantSlug.slice(0, 2).toUpperCase()}-${crypto.randomInt(10000, 99999)}`;
 
     const invoice = await prisma.invoice.create({
@@ -151,13 +287,21 @@ router.post('/', requireRole(Role.OWNER, Role.STAFF), async (req, res, next) => 
         patientId: patient.id,
         appointmentId: input.appointmentId ?? null,
         invoiceNumber,
-        amountCents: input.amountCents,
-        taxCents: input.taxCents,
-        totalCents,
+        careType: calc.careType,
+        grossAmount: calc.grossAmount,
+        copayRatePercent: calc.copayRatePercent,
+        taxRatePercent: calc.taxRatePercent,
+        amountCents: calc.amountCents,
+        taxCents: calc.taxCents,
+        totalCents: calc.totalCents,
+        currency: ctx.currency,
+        paymentMethod: input.paymentMethod ?? null,
         status: InvoiceStatus.ISSUED,
         issuedAt: new Date(),
       },
-      include: { patient: { select: { id: true, fullName: true } } },
+      include: {
+        patient: { select: { id: true, patientCode: true, fullName: true, furigana: true } },
+      },
     });
 
     await prisma.auditLog.create({
@@ -167,7 +311,11 @@ router.post('/', requireRole(Role.OWNER, Role.STAFF), async (req, res, next) => 
         action: 'INVOICE_CREATED',
         resourceType: 'Invoice',
         resourceId: invoice.id,
-        metadata: { totalCents },
+        metadata: {
+          careType: calc.careType,
+          totalCents: calc.totalCents,
+          currency: ctx.currency,
+        },
         ipAddress: req.ip ?? null,
       },
     });
@@ -184,7 +332,7 @@ router.patch('/:id/status', requireRole(Role.OWNER, Role.STAFF), async (req, res
   try {
     const ctx = req.tenantContext!;
     const id = String(req.params.id);
-    const { status } = updateInvoiceStatusSchema.parse(req.body);
+    const { status, paymentMethod } = updateInvoiceStatusSchema.parse(req.body);
 
     const existing = await prisma.invoice.findFirst({
       where: { id, tenantId: ctx.tenantId },
@@ -202,15 +350,35 @@ router.patch('/:id/status', requireRole(Role.OWNER, Role.STAFF), async (req, res
       );
     }
 
+    const resolvedMethod =
+      status === InvoiceStatus.PAID
+        ? (paymentMethod ?? existing.paymentMethod ?? PaymentMethod.CASH)
+        : existing.paymentMethod;
+
     const updated = await prisma.invoice.update({
       where: { id: existing.id },
       data: {
         status,
+        paymentMethod: resolvedMethod,
         issuedAt:
           status === InvoiceStatus.ISSUED && !existing.issuedAt ? new Date() : existing.issuedAt,
         paidAt: status === InvoiceStatus.PAID ? new Date() : existing.paidAt,
       },
-      include: { patient: { select: { id: true, fullName: true } } },
+      include: {
+        patient: { select: { id: true, patientCode: true, fullName: true, furigana: true } },
+      },
+    });
+
+    await prisma.auditLog.create({
+      data: {
+        tenantId: ctx.tenantId,
+        userId: ctx.userId,
+        action: `INVOICE_${status}`,
+        resourceType: 'Invoice',
+        resourceId: updated.id,
+        metadata: { paymentMethod: resolvedMethod },
+        ipAddress: req.ip ?? null,
+      },
     });
 
     await bumpTenantCacheVersion(ctx.tenantId, 'invoices');
