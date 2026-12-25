@@ -6,10 +6,12 @@ import { getRedisClient } from './config/redis.js';
 import { createRateLimiter } from './middlewares/rateLimiter.js';
 import { noStoreHipaaCache, securityHelmet, strictCors } from './middlewares/security.js';
 import { appointmentsRouter } from './modules/appointments/appointments.routes.js';
+import { auditRouter } from './modules/audit/audit.routes.js';
 import { authRouter } from './modules/auth/auth.routes.js';
 import { billingRouter } from './modules/billing/billing.routes.js';
 import { invoicesRouter } from './modules/invoices/invoices.routes.js';
 import { patientsRouter } from './modules/patients/patients.routes.js';
+import { remindersRouter } from './modules/reminders/reminders.routes.js';
 import { tenantsRouter } from './modules/tenants/tenants.routes.js';
 import { errorHandler } from './utils/errors.js';
 import { logger } from './utils/logger.js';
@@ -74,6 +76,8 @@ export function createApp() {
   app.use('/api/v1/appointments', appointmentsRouter);
   app.use('/api/v1/invoices', invoicesRouter);
   app.use('/api/v1/billing', billingRouter);
+  app.use('/api/v1/audit-logs', auditRouter);
+  app.use('/api/v1/reminders', remindersRouter);
 
   app.use(errorHandler);
   return app;

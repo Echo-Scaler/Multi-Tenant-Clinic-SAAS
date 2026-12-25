@@ -75,4 +75,36 @@ test.describe('ClinicSaaS End-to-End QA', () => {
     await page.getByTestId('create-patient-btn').click();
     await expect(page.getByRole('cell', { name: 'E2E Patient' })).toBeVisible();
   });
+
+  test('Japan Clinic Edition: Sakura Tokyo JPY, JA i18n, Time-Slot Calendar, Qualified Receipt & Audit Logs', async ({
+    page,
+  }) => {
+    await page.goto('/login');
+    await page.getByTestId('demo-sakura_owner').click();
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await expect(page.getByRole('heading', { name: 'さくら東京クリニック' })).toBeVisible();
+
+    // Switch UI to Japanese (日本語)
+    await page.getByTestId('locale-ja').click();
+    await expect(page.getByRole('link', { name: '予約・受付カレンダー' })).toBeVisible();
+
+    // Verify JST Time-Slot Calendar view
+    await page.getByRole('link', { name: '予約・受付カレンダー' }).click();
+    await page.getByTestId('view-calendar-btn').click();
+    await expect(page.getByTestId('timeslot-calendar')).toBeVisible();
+
+    // Verify JPY Qualified Invoice & Printable Receipt (登録番号: T1234567890123)
+    await page.getByRole('link', { name: '会計・領収書 (インボイス)' }).click();
+    await page.getByTestId('receipt-link-INV-SA-3001').click();
+    await expect(page.getByTestId('qualified-receipt-card')).toBeVisible();
+    await expect(page.getByTestId('qualified-reg-number')).toContainText('T1234567890123');
+
+    // Verify APPI Audit Logs & LINE Reminder dispatcher
+    await page.getByRole('link', { name: '監査ログ (3省2ガイドライン)' }).click();
+    await page.getByTestId('dispatch-line-reminders-btn').click();
+    await expect(page.getByTestId('reminder-status-banner')).toBeVisible();
+
+    // Restore English locale for clean browser state
+    await page.getByTestId('locale-en').click();
+  });
 });
