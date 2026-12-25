@@ -20,12 +20,21 @@ interface PatientOption {
   fullName: string;
 }
 
+interface InvoicesResponse {
+  data: InvoiceItem[];
+  pagination: { page: number; limit: number; total: number; totalPages: number };
+}
+
 export default function InvoicesPage() {
   const { activeTenant } = useClinic();
   const [invoices, setInvoices] = useState<InvoiceItem[]>([]);
   const [patients, setPatients] = useState<PatientOption[]>([]);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [search, setSearch] = useState('');
   const [patientId, setPatientId] = useState('');
   const [amountDollars, setAmountDollars] = useState('95.00');
+  const [taxRatePercent, setTaxRatePercent] = useState('5');
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -34,13 +43,18 @@ export default function InvoicesPage() {
     if (!activeTenant) return;
     setLoading(true);
     try {
+      const qs = new URLSearchParams({ page: String(page), limit: '20' });
+      if (search.trim()) qs.set('q', search.trim());
       const [invRes, apptRes] = await Promise.all([
-        apiFetch<{ data: InvoiceItem[] }>('/api/v1/invoices', { tenantId: activeTenant.tenantId }),
-        apiFetch<{ patients: PatientOption[] }>('/api/v1/appointments', {
+        apiFetch<InvoicesResponse>(`/api/v1/invoices?${qs.toString()}`, {
+          tenantId: activeTenant.tenantId,
+        }),
+        apiFetch<{ patients: PatientOption[] }>('/api/v1/appointments?limit=1', {
           tenantId: activeTenant.tenantId,
         }),
       ]);
       setInvoices(invRes.data);
+      setTotalPages(invRes.pagination.totalPages);
       setPatients(apptRes.patients);
       if (apptRes.patients[0]) {
         setPatientId((prev) => prev || apptRes.patients[0]!.id);
@@ -50,7 +64,7 @@ export default function InvoicesPage() {
     } finally {
       setLoading(false);
     }
-  }, [activeTenant]);
+  }, [activeTenant, page, search]);
 
   useEffect(() => {
     void loadData();
@@ -63,12 +77,13 @@ export default function InvoicesPage() {
     setSubmitting(true);
     try {
       const amountCents = Math.round(Number(amountDollars) * 100);
-      const taxCents = Math.round(amountCents * 0.05);
+      const taxCents = Math.round(amountCents * (Number(taxRatePercent) / 100));
       await apiFetch('/api/v1/invoices', {
         method: 'POST',
         tenantId: activeTenant.tenantId,
         body: JSON.stringify({ patientId, amountCents, taxCents }),
       });
+      setPage(1);
       await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to issue invoice');
@@ -77,23 +92,50 @@ export default function InvoicesPage() {
     }
   }
 
-  async function handleMarkPaid(id: string) {
+  async function handleStatusUpdate(id: string, status: 'PAID' | 'VOID') {
     if (!activeTenant) return;
-    await apiFetch(`/api/v1/invoices/${id}/status`, {
-      method: 'PATCH',
-      tenantId: activeTenant.tenantId,
-      body: JSON.stringify({ status: 'PAID' }),
-    });
-    await loadData();
+    setError(null);
+    try {
+      await apiFetch(`/api/v1/invoices/${id}/status`, {
+        method: 'PATCH',
+        tenantId: activeTenant.tenantId,
+        body: JSON.stringify({ status }),
+      });
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update invoice');
+    }
   }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-      <div>
-        <h1 style={{ margin: 0, fontSize: '1.75rem' }}>Invoices</h1>
-        <p style={{ margin: '0.25rem 0 0', color: 'var(--text-secondary)' }}>
-          Integer-cents accounting with automatic Redis cache invalidation.
-        </p>
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: '1rem',
+        }}
+      >
+        <div>
+          <h1 style={{ margin: 0, fontSize: '1.75rem' }}>Invoices</h1>
+          <p style={{ margin: '0.25rem 0 0', color: 'var(--text-secondary)' }}>
+            Integer-cents accounting with automatic Redis cache invalidation.
+          </p>
+        </div>
+        <input
+          type="search"
+          aria-label="Search invoices"
+          placeholder="Search invoice # or patient..."
+          value={search}
+          onChange={(e) => {
+            setPage(1);
+            setSearch(e.target.value);
+          }}
+          className="input"
+          style={{ maxWidth: '280px' }}
+        />
       </div>
 
       {error && (
@@ -116,7 +158,7 @@ export default function InvoicesPage() {
           className="bento-card"
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
             gap: '0.875rem',
             alignItems: 'end',
           }}
@@ -156,7 +198,7 @@ export default function InvoicesPage() {
                 marginBottom: '0.375rem',
               }}
             >
-              Amount (USD)
+              Subtotal (USD)
             </label>
             <input
               id="inv-amount"
@@ -169,6 +211,30 @@ export default function InvoicesPage() {
               className="input tabular-nums"
             />
           </div>
+          <div>
+            <label
+              htmlFor="inv-tax"
+              style={{
+                display: 'block',
+                fontSize: '0.8rem',
+                fontWeight: 600,
+                marginBottom: '0.375rem',
+              }}
+            >
+              Tax (%)
+            </label>
+            <input
+              id="inv-tax"
+              type="number"
+              step="0.5"
+              min="0"
+              max="30"
+              required
+              value={taxRatePercent}
+              onChange={(e) => setTaxRatePercent(e.target.value)}
+              className="input tabular-nums"
+            />
+          </div>
           <button type="submit" disabled={submitting} className="btn btn-primary">
             {submitting ? 'Issuing...' : 'Issue Invoice'}
           </button>
@@ -178,62 +244,119 @@ export default function InvoicesPage() {
       <div className="bento-card">
         {loading ? (
           <p style={{ color: 'var(--text-secondary)', margin: 0 }}>Loading invoices...</p>
+        ) : invoices.length === 0 ? (
+          <p style={{ color: 'var(--text-secondary)', margin: 0 }}>
+            No invoices match your query. Issue a new invoice above or clear the search filter.
+          </p>
         ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Invoice #</th>
-                  <th>Patient</th>
-                  <th>Subtotal</th>
-                  <th>Tax</th>
-                  <th>Total</th>
-                  <th>Status</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {invoices.map((inv) => (
-                  <tr key={inv.id}>
-                    <td className="tabular-nums" style={{ fontWeight: 700 }}>
-                      {inv.invoiceNumber}
-                    </td>
-                    <td>{inv.patient.fullName}</td>
-                    <td className="tabular-nums">{formatCents(inv.amountCents)}</td>
-                    <td className="tabular-nums">{formatCents(inv.taxCents)}</td>
-                    <td className="tabular-nums" style={{ fontWeight: 700 }}>
-                      {formatCents(inv.totalCents)}
-                    </td>
-                    <td>
-                      <span
-                        className={inv.status === 'PAID' ? 'badge badge-pro' : 'badge badge-warn'}
-                      >
-                        {inv.status}
-                      </span>
-                    </td>
-                    <td>
-                      <RoleGuard allowed={['OWNER', 'STAFF']}>
-                        {inv.status !== 'PAID' && inv.status !== 'VOID' && (
-                          <button
-                            type="button"
-                            onClick={() => void handleMarkPaid(inv.id)}
-                            className="btn btn-outline"
-                            style={{
-                              minHeight: '34px',
-                              padding: '0.25rem 0.625rem',
-                              fontSize: '0.75rem',
-                            }}
-                          >
-                            Mark Paid
-                          </button>
-                        )}
-                      </RoleGuard>
-                    </td>
+          <>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Invoice #</th>
+                    <th>Patient</th>
+                    <th>Subtotal</th>
+                    <th>Tax</th>
+                    <th>Total</th>
+                    <th>Status</th>
+                    <th>Actions</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {invoices.map((inv) => (
+                    <tr key={inv.id}>
+                      <td className="tabular-nums" style={{ fontWeight: 700 }}>
+                        {inv.invoiceNumber}
+                      </td>
+                      <td>{inv.patient.fullName}</td>
+                      <td className="tabular-nums">{formatCents(inv.amountCents)}</td>
+                      <td className="tabular-nums">{formatCents(inv.taxCents)}</td>
+                      <td className="tabular-nums" style={{ fontWeight: 700 }}>
+                        {formatCents(inv.totalCents)}
+                      </td>
+                      <td>
+                        <span
+                          className={
+                            inv.status === 'PAID'
+                              ? 'badge badge-pro'
+                              : inv.status === 'VOID'
+                                ? 'badge badge-danger'
+                                : 'badge badge-warn'
+                          }
+                        >
+                          {inv.status}
+                        </span>
+                      </td>
+                      <td>
+                        <RoleGuard allowed={['OWNER', 'STAFF']}>
+                          {inv.status !== 'PAID' && inv.status !== 'VOID' && (
+                            <div style={{ display: 'flex', gap: '0.375rem' }}>
+                              <button
+                                type="button"
+                                onClick={() => void handleStatusUpdate(inv.id, 'PAID')}
+                                className="btn btn-outline"
+                                style={{
+                                  minHeight: '34px',
+                                  padding: '0.25rem 0.625rem',
+                                  fontSize: '0.75rem',
+                                }}
+                              >
+                                Mark Paid
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleStatusUpdate(inv.id, 'VOID')}
+                                className="btn btn-danger"
+                                style={{
+                                  minHeight: '34px',
+                                  padding: '0.25rem 0.625rem',
+                                  fontSize: '0.75rem',
+                                }}
+                              >
+                                Void
+                              </button>
+                            </div>
+                          )}
+                        </RoleGuard>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginTop: '1rem',
+              }}
+            >
+              <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+                Page <strong className="tabular-nums">{page}</strong> of{' '}
+                <strong className="tabular-nums">{totalPages}</strong>
+              </span>
+              <div style={{ display: 'flex', gap: '0.5rem' }}>
+                <button
+                  type="button"
+                  disabled={page <= 1}
+                  onClick={() => setPage((p) => p - 1)}
+                  className="btn btn-outline"
+                >
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  disabled={page >= totalPages}
+                  onClick={() => setPage((p) => p + 1)}
+                  className="btn btn-outline"
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          </>
         )}
       </div>
     </div>

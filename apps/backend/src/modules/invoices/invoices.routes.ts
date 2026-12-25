@@ -3,7 +3,12 @@ import { Router } from 'express';
 import crypto from 'node:crypto';
 import { z } from 'zod';
 import { prisma } from '../../config/prisma.js';
-import { getOrSetTenantCache, invalidateTenantCache } from '../../config/redis.js';
+import {
+  bumpTenantCacheVersion,
+  getOrSetTenantCache,
+  getTenantCacheVersion,
+  invalidateTenantCache,
+} from '../../config/redis.js';
 import { requireAuth } from '../../middlewares/auth.js';
 import { requireRole } from '../../middlewares/rbac.js';
 import { requireTenantContext } from '../../middlewares/tenantIsolation.js';
@@ -42,7 +47,8 @@ router.get('/', async (req, res, next) => {
     const ctx = req.tenantContext!;
     const { page, limit, q } = listQuerySchema.parse(req.query);
     const skip = (page - 1) * limit;
-    const cacheResource = `invoices:list:p${page}:l${limit}:q${q ?? ''}`;
+    const cacheVer = await getTenantCacheVersion(ctx.tenantId, 'invoices');
+    const cacheResource = `invoices:list:v${cacheVer}:p${page}:l${limit}:q${q ?? ''}`;
 
     const { data, cacheHit } = await getOrSetTenantCache(
       ctx.tenantId,
@@ -166,7 +172,8 @@ router.post('/', requireRole(Role.OWNER, Role.STAFF), async (req, res, next) => 
       },
     });
 
-    await invalidateTenantCache(ctx.tenantId, 'invoices:list:p1:l20:q', 'dashboard:summary');
+    await bumpTenantCacheVersion(ctx.tenantId, 'invoices');
+    await invalidateTenantCache(ctx.tenantId, 'dashboard:summary');
     res.status(201).json({ data: invoice });
   } catch (err) {
     next(err);
@@ -206,7 +213,8 @@ router.patch('/:id/status', requireRole(Role.OWNER, Role.STAFF), async (req, res
       include: { patient: { select: { id: true, fullName: true } } },
     });
 
-    await invalidateTenantCache(ctx.tenantId, 'invoices:list:p1:l20:q', 'dashboard:summary');
+    await bumpTenantCacheVersion(ctx.tenantId, 'invoices');
+    await invalidateTenantCache(ctx.tenantId, 'dashboard:summary');
     res.status(200).json({ data: updated });
   } catch (err) {
     next(err);

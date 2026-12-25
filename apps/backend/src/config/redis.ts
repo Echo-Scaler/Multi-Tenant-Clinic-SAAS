@@ -29,6 +29,32 @@ export function tenantCacheKey(tenantId: string, resource: string): string {
   return `tenant:${tenantId}:${resource}`;
 }
 
+export async function getTenantCacheVersion(tenantId: string, namespace: string): Promise<string> {
+  const redis = getRedisClient();
+  const key = tenantCacheKey(tenantId, `${namespace}:ver`);
+  try {
+    if (redis.status === 'wait') {
+      await redis.connect();
+    }
+    return (await redis.get(key)) ?? '1';
+  } catch {
+    return '1';
+  }
+}
+
+export async function bumpTenantCacheVersion(tenantId: string, namespace: string): Promise<void> {
+  const redis = getRedisClient();
+  const key = tenantCacheKey(tenantId, `${namespace}:ver`);
+  try {
+    if (redis.status === 'wait') {
+      await redis.connect();
+    }
+    await redis.incr(key);
+  } catch (err) {
+    logger.warn({ tenantId, namespace, err }, 'Redis cache version bump failed');
+  }
+}
+
 export async function getOrSetTenantCache<T>(
   tenantId: string,
   resource: string,
