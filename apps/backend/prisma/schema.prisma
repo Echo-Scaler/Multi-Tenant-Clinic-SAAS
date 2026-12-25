@@ -22,8 +22,11 @@ enum Role {
 enum AppointmentStatus {
   SCHEDULED
   CHECKED_IN
+  IN_CONSULTATION
+  AWAITING_PAYMENT
   COMPLETED
   CANCELLED
+  NO_SHOW
 }
 
 enum InvoiceStatus {
@@ -33,32 +36,61 @@ enum InvoiceStatus {
   VOID
 }
 
+enum CareType {
+  INSURANCE
+  SELF_PAY
+}
+
+enum PaymentMethod {
+  CASH
+  CREDIT_CARD
+  PAYPAY
+  STRIPE_ONLINE
+}
+
+enum ReminderChannel {
+  LINE
+  EMAIL
+}
+
+enum ReminderStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
 model User {
-  id           String         @id @default(cuid())
-  email        String         @unique
-  passwordHash String
-  fullName     String
-  createdAt    DateTime       @default(now())
-  updatedAt    DateTime       @updatedAt
-  memberships  TenantMember[]
-  auditLogs    AuditLog[]
+  id                  String         @id @default(cuid())
+  email               String         @unique
+  passwordHash        String
+  fullName            String
+  totpSecretEncrypted String?
+  totpEnabled         Boolean        @default(false)
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+  memberships         TenantMember[]
+  auditLogs           AuditLog[]
 }
 
 model Tenant {
-  id                   String         @id @default(cuid())
-  name                 String
-  slug                 String         @unique
-  plan                 PlanTier       @default(FREE)
-  appointmentQuota     Int            @default(25)
-  stripeCustomerId     String?        @unique
-  stripeSubscriptionId String?        @unique
-  createdAt            DateTime       @default(now())
-  updatedAt            DateTime       @updatedAt
-  members              TenantMember[]
-  patients             Patient[]
-  appointments         Appointment[]
-  invoices             Invoice[]
-  auditLogs            AuditLog[]
+  id                     String         @id @default(cuid())
+  name                   String
+  slug                   String         @unique
+  plan                   PlanTier       @default(FREE)
+  appointmentQuota       Int            @default(25)
+  currency               String         @default("USD")
+  qualifiedInvoiceNumber String?
+  timezone               String         @default("Asia/Tokyo")
+  stripeCustomerId       String?        @unique
+  stripeSubscriptionId   String?        @unique
+  createdAt              DateTime       @default(now())
+  updatedAt              DateTime       @updatedAt
+  members                TenantMember[]
+  patients               Patient[]
+  appointments           Appointment[]
+  invoices               Invoice[]
+  auditLogs              AuditLog[]
+  reminderJobs           ReminderJob[]
 }
 
 model TenantMember {
@@ -75,60 +107,77 @@ model TenantMember {
 }
 
 model Patient {
-  id           String        @id @default(cuid())
-  tenantId     String
-  fullName     String
-  phone        String
-  email        String?
-  dateOfBirth  DateTime?
-  notes        String?
-  createdAt    DateTime      @default(now())
-  updatedAt    DateTime      @updatedAt
-  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  appointments Appointment[]
-  invoices     Invoice[]
+  id               String        @id @default(cuid())
+  tenantId         String
+  patientCode      String?
+  fullName         String
+  furigana         String?
+  phone            String
+  email            String?
+  dateOfBirth      DateTime?
+  insurerNumber    String?
+  copayRatePercent Int           @default(30)
+  postalCode       String?
+  address          String?
+  notes            String?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+  tenant           Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  appointments     Appointment[]
+  invoices         Invoice[]
 
+  @@unique([tenantId, patientCode])
   @@index([tenantId, createdAt])
   @@index([tenantId, fullName])
+  @@index([tenantId, furigana])
 }
 
 model Appointment {
-  id           String            @id @default(cuid())
-  tenantId     String
-  patientId    String
-  providerName String
-  reason       String
-  scheduledAt  DateTime
-  status       AppointmentStatus @default(SCHEDULED)
-  createdAt    DateTime          @default(now())
-  updatedAt    DateTime          @updatedAt
-  tenant       Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  patient      Patient           @relation(fields: [patientId], references: [id], onDelete: Cascade)
-  invoices     Invoice[]
+  id              String            @id @default(cuid())
+  tenantId        String
+  patientId       String
+  providerName    String
+  roomName        String            @default("診察室1")
+  reason          String
+  scheduledAt     DateTime
+  durationMinutes Int               @default(30)
+  status          AppointmentStatus @default(SCHEDULED)
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  tenant          Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  patient         Patient           @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  invoices        Invoice[]
+  reminderJob     ReminderJob?
 
   @@index([tenantId, scheduledAt])
   @@index([tenantId, status])
   @@index([tenantId, patientId])
+  @@index([tenantId, providerName, scheduledAt])
 }
 
 model Invoice {
-  id            String        @id @default(cuid())
-  tenantId      String
-  patientId     String
-  appointmentId String?
-  invoiceNumber String
-  amountCents   Int
-  taxCents      Int           @default(0)
-  totalCents    Int
-  currency      String        @default("USD")
-  status        InvoiceStatus @default(DRAFT)
-  issuedAt      DateTime?
-  paidAt        DateTime?
-  createdAt     DateTime      @default(now())
-  updatedAt     DateTime      @updatedAt
-  tenant        Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  patient       Patient       @relation(fields: [patientId], references: [id], onDelete: Cascade)
-  appointment   Appointment?  @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
+  id               String         @id @default(cuid())
+  tenantId         String
+  patientId        String
+  appointmentId    String?
+  invoiceNumber    String
+  careType         CareType       @default(SELF_PAY)
+  grossAmount      Int?
+  copayRatePercent Int            @default(100)
+  taxRatePercent   Int            @default(10)
+  amountCents      Int
+  taxCents         Int            @default(0)
+  totalCents       Int
+  currency         String         @default("USD")
+  paymentMethod    PaymentMethod?
+  status           InvoiceStatus  @default(DRAFT)
+  issuedAt         DateTime?
+  paidAt           DateTime?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  tenant           Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  patient          Patient        @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  appointment      Appointment?   @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
 
   @@unique([tenantId, invoiceNumber])
   @@index([tenantId, status, createdAt])
@@ -157,4 +206,23 @@ model StripeWebhookEvent {
   eventType     String
   tenantId      String?
   processedAt   DateTime @default(now())
+}
+
+model ReminderJob {
+  id            String          @id @default(cuid())
+  tenantId      String
+  appointmentId String          @unique
+  channel       ReminderChannel @default(LINE)
+  status        ReminderStatus  @default(PENDING)
+  messagePreview String
+  scheduledFor  DateTime
+  sentAt        DateTime?
+  attempts      Int             @default(0)
+  lastError     String?
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+  tenant        Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  appointment   Appointment     @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, status, createdAt])
 }

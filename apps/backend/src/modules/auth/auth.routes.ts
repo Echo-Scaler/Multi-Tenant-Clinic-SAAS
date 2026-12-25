@@ -29,7 +29,13 @@ const loginSchema = z.object({
 });
 
 const demoPersonaSchema = z.object({
-  persona: z.enum(['sunrise_owner', 'sunrise_staff', 'sunrise_viewer', 'metro_owner']),
+  persona: z.enum([
+    'sunrise_owner',
+    'sunrise_staff',
+    'sunrise_viewer',
+    'metro_owner',
+    'sakura_owner',
+  ]),
 });
 
 const DEMO_PERSONA_MAP: Record<
@@ -40,7 +46,34 @@ const DEMO_PERSONA_MAP: Record<
   sunrise_staff: { email: 'staff@sunrisedental.demo', clinicSlug: 'sunrise-dental' },
   sunrise_viewer: { email: 'viewer@sunrisedental.demo', clinicSlug: 'sunrise-dental' },
   metro_owner: { email: 'owner@metroheart.demo', clinicSlug: 'metro-heart' },
+  sakura_owner: { email: 'owner@sakuratokyo.demo', clinicSlug: 'sakura-tokyo' },
 };
+
+function mapMembershipDto(m: {
+  tenantId: string;
+  role: import('@prisma/client').Role;
+  tenant: {
+    slug: string;
+    name: string;
+    plan: import('@prisma/client').PlanTier;
+    appointmentQuota: number;
+    currency: string;
+    qualifiedInvoiceNumber: string | null;
+    timezone: string;
+  };
+}) {
+  return {
+    tenantId: m.tenantId,
+    tenantSlug: m.tenant.slug,
+    tenantName: m.tenant.name,
+    plan: m.tenant.plan,
+    appointmentQuota: m.tenant.appointmentQuota,
+    currency: m.tenant.currency,
+    qualifiedInvoiceNumber: m.tenant.qualifiedInvoiceNumber,
+    timezone: m.tenant.timezone,
+    role: m.role,
+  };
+}
 
 function cookieOptions(maxAgeMs: number) {
   const isSecure = process.env.COOKIE_SECURE === 'true';
@@ -121,15 +154,13 @@ router.post('/login', authRateLimit, async (req, res, next) => {
     await issueSessionCookies(user, res);
 
     res.status(200).json({
-      user: { id: user.id, email: user.email, fullName: user.fullName },
-      memberships: user.memberships.map((m) => ({
-        tenantId: m.tenantId,
-        tenantSlug: m.tenant.slug,
-        tenantName: m.tenant.name,
-        plan: m.tenant.plan,
-        appointmentQuota: m.tenant.appointmentQuota,
-        role: m.role,
-      })),
+      user: {
+        id: user.id,
+        email: user.email,
+        fullName: user.fullName,
+        totpEnabled: user.totpEnabled,
+      },
+      memberships: user.memberships.map(mapMembershipDto),
     });
   } catch (err) {
     next(err);
@@ -165,16 +196,14 @@ router.post('/demo-login', authRateLimit, async (req, res, next) => {
       user.memberships.find((m) => m.tenant.slug === target.clinicSlug) ?? user.memberships[0];
 
     res.status(200).json({
-      user: { id: user.id, email: user.email, fullName: user.fullName },
+      user: {
+        id: user.id,
+        email: user.email,
+        fullName: user.fullName,
+        totpEnabled: user.totpEnabled,
+      },
       activeTenantId: activeMembership?.tenantId ?? null,
-      memberships: user.memberships.map((m) => ({
-        tenantId: m.tenantId,
-        tenantSlug: m.tenant.slug,
-        tenantName: m.tenant.name,
-        plan: m.tenant.plan,
-        appointmentQuota: m.tenant.appointmentQuota,
-        role: m.role,
-      })),
+      memberships: user.memberships.map(mapMembershipDto),
     });
   } catch (err) {
     next(err);
@@ -247,15 +276,13 @@ router.get('/me', requireAuth, async (req, res, next) => {
     }
 
     res.status(200).json({
-      user: { id: user.id, email: user.email, fullName: user.fullName },
-      memberships: user.memberships.map((m) => ({
-        tenantId: m.tenantId,
-        tenantSlug: m.tenant.slug,
-        tenantName: m.tenant.name,
-        plan: m.tenant.plan,
-        appointmentQuota: m.tenant.appointmentQuota,
-        role: m.role,
-      })),
+      user: {
+        id: user.id,
+        email: user.email,
+        fullName: user.fullName,
+        totpEnabled: user.totpEnabled,
+      },
+      memberships: user.memberships.map(mapMembershipDto),
     });
   } catch (err) {
     next(err);
