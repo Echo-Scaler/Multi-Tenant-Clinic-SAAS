@@ -1,4 +1,4 @@
-import { Role } from '@prisma/client';
+import { AppointmentStatus, Role } from '@prisma/client';
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../../config/prisma.js';
@@ -38,7 +38,9 @@ router.get('/current', requireTenantContext, async (req, res, next) => {
   try {
     const ctx = req.tenantContext!;
     const [appointmentCount, patientCount, invoiceCount] = await Promise.all([
-      prisma.appointment.count({ where: { tenantId: ctx.tenantId } }),
+      prisma.appointment.count({
+        where: { tenantId: ctx.tenantId, status: { not: AppointmentStatus.CANCELLED } },
+      }),
       prisma.patient.count({ where: { tenantId: ctx.tenantId } }),
       prisma.invoice.count({ where: { tenantId: ctx.tenantId } }),
     ]);
@@ -105,6 +107,15 @@ router.patch(
 
       if (!existing) {
         throw new AppError(404, 'MEMBER_NOT_FOUND', 'Clinic member not found');
+      }
+
+      if (existing.role === Role.OWNER && role !== Role.OWNER) {
+        const ownerCount = await prisma.tenantMember.count({
+          where: { tenantId, role: Role.OWNER },
+        });
+        if (ownerCount <= 1) {
+          throw new AppError(409, 'LAST_OWNER_PROTECTED', 'Cannot demote the last Clinic Owner');
+        }
       }
 
       const updated = await prisma.tenantMember.update({

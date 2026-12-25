@@ -12,6 +12,17 @@ const router = Router();
 
 router.use(requireAuth, requireTenantContext);
 
+const ALLOWED_APPOINTMENT_TRANSITIONS: Record<AppointmentStatus, AppointmentStatus[]> = {
+  [AppointmentStatus.SCHEDULED]: [
+    AppointmentStatus.CHECKED_IN,
+    AppointmentStatus.COMPLETED,
+    AppointmentStatus.CANCELLED,
+  ],
+  [AppointmentStatus.CHECKED_IN]: [AppointmentStatus.COMPLETED, AppointmentStatus.CANCELLED],
+  [AppointmentStatus.COMPLETED]: [],
+  [AppointmentStatus.CANCELLED]: [],
+};
+
 const listQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(50).default(20),
@@ -57,7 +68,9 @@ router.get('/', async (req, res, next) => {
         take: limit,
       }),
       prisma.appointment.count({ where: whereClause }),
-      prisma.appointment.count({ where: { tenantId: ctx.tenantId } }),
+      prisma.appointment.count({
+        where: { tenantId: ctx.tenantId, status: { not: AppointmentStatus.CANCELLED } },
+      }),
       prisma.patient.findMany({
         where: { tenantId: ctx.tenantId },
         select: { id: true, fullName: true, phone: true },
@@ -108,7 +121,9 @@ router.post('/', requireRole(Role.OWNER, Role.STAFF), async (req, res, next) => 
       });
 
       if (tenant.plan === PlanTier.FREE) {
-        const count = await tx.appointment.count({ where: { tenantId: ctx.tenantId } });
+        const count = await tx.appointment.count({
+          where: { tenantId: ctx.tenantId, status: { not: AppointmentStatus.CANCELLED } },
+        });
         if (count >= tenant.appointmentQuota) {
           throw new AppError(
             402,
@@ -164,10 +179,30 @@ router.patch('/:id/status', requireRole(Role.OWNER, Role.STAFF), async (req, res
       throw new AppError(404, 'APPOINTMENT_NOT_FOUND', 'Appointment not found');
     }
 
+    const allowedNext = ALLOWED_APPOINTMENT_TRANSITIONS[existing.status];
+    if (!allowedNext.includes(status)) {
+      throw new AppError(
+        409,
+        'INVALID_STATUS_TRANSITION',
+        `Cannot transition appointment from ${existing.status} to ${status}`,
+      );
+    }
+
     const updated = await prisma.appointment.update({
       where: { id: existing.id },
       data: { status },
       include: { patient: { select: { id: true, fullName: true, phone: true } } },
+    });
+
+    await prisma.auditLog.create({
+      data: {
+        tenantId: ctx.tenantId,
+        userId: ctx.userId,
+        action: `APPOINTMENT_${status}`,
+        resourceType: 'Appointment',
+        resourceId: updated.id,
+        ipAddress: req.ip ?? null,
+      },
     });
 
     await invalidateTenantCache(ctx.tenantId, 'dashboard:summary');
