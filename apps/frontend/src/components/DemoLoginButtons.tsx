@@ -14,6 +14,14 @@ const DEMO_CARDS: Array<{
   icon: 'owner' | 'staff' | 'viewer' | 'pro';
 }> = [
   {
+    persona: 'sakura_owner',
+    title: 'さくら東京クリニック — 院長 (Japan Edition)',
+    clinic: 'JPY · インボイス登録済 (T1234567890123)',
+    badge: 'JP PRO',
+    description: 'JPY 0-decimal, 保険診療(3割・非課税) / 自由診療(10%), フリガナ & 領収書 PDF.',
+    icon: 'pro',
+  },
+  {
     persona: 'sunrise_owner',
     title: 'Sunrise Dental — Owner',
     clinic: 'FREE Plan (24/25 Quota)',

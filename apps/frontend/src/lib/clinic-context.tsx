@@ -5,7 +5,8 @@ import { apiFetch } from './api';
 
 export type Role = 'OWNER' | 'STAFF' | 'VIEWER';
 export type PlanTier = 'FREE' | 'PRO';
-export type DemoPersona = 'sunrise_owner' | 'sunrise_staff' | 'sunrise_viewer' | 'metro_owner';
+export type DemoPersona =
+  'sunrise_owner' | 'sunrise_staff' | 'sunrise_viewer' | 'metro_owner' | 'sakura_owner';
 
 export interface TenantMembership {
   tenantId: string;
@@ -13,6 +14,9 @@ export interface TenantMembership {
   tenantName: string;
   plan: PlanTier;
   appointmentQuota: number;
+  currency?: string;
+  qualifiedInvoiceNumber?: string | null;
+  timezone?: string;
   role: Role;
 }
 
@@ -20,6 +24,12 @@ export interface AuthUser {
   id: string;
   email: string;
   fullName: string;
+  totpEnabled?: boolean;
+}
+
+export interface LoginResult {
+  requiresTwoFactor?: boolean;
+  challengeToken?: string;
 }
 
 interface ClinicContextValue {
@@ -29,7 +39,8 @@ interface ClinicContextValue {
   loading: boolean;
   switchTenant: (tenantId: string) => void;
   demoLogin: (persona: DemoPersona) => Promise<void>;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string) => Promise<LoginResult>;
+  verifyTwoFactorLogin: (challengeToken: string, code: string) => Promise<void>;
   logout: () => Promise<void>;
   refreshSession: () => Promise<void>;
 }
@@ -112,12 +123,38 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
   );
 
   const login = useCallback(
-    async (email: string, password: string) => {
+    async (email: string, password: string): Promise<LoginResult> => {
+      const res = await apiFetch<{
+        requiresTwoFactor?: boolean;
+        challengeToken?: string;
+        user?: AuthUser;
+        memberships?: TenantMembership[];
+      }>('/api/v1/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ email, password }),
+      });
+
+      if (res.requiresTwoFactor && res.challengeToken) {
+        return { requiresTwoFactor: true, challengeToken: res.challengeToken };
+      }
+
+      if (res.user && res.memberships) {
+        setUser(res.user);
+        setMemberships(res.memberships);
+        syncActiveTenant(res.memberships);
+      }
+      return { requiresTwoFactor: false };
+    },
+    [syncActiveTenant],
+  );
+
+  const verifyTwoFactorLogin = useCallback(
+    async (challengeToken: string, code: string) => {
       const res = await apiFetch<{ user: AuthUser; memberships: TenantMembership[] }>(
-        '/api/v1/auth/login',
+        '/api/v1/auth/2fa/verify-login',
         {
           method: 'POST',
-          body: JSON.stringify({ email, password }),
+          body: JSON.stringify({ challengeToken, code }),
         },
       );
       setUser(res.user);
@@ -149,6 +186,7 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
         switchTenant,
         demoLogin,
         login,
+        verifyTwoFactorLogin,
         logout,
         refreshSession,
       }}
